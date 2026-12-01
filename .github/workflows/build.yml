@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+concurrency:
+  group: build
+  cancel-in-progress: true
 permissions:
   contents: write
 jobs:
@@ -17,6 +20,10 @@ jobs:
       - run: mkdir -p www && cp index.html www/index.html
       - run: npm install
       - run: npx cap add android
+      - name: App icon
+        run: |
+          mkdir -p assets && cp icon-only.png icon-foreground.png assets/
+          npx --yes @capacitor/assets generate --android --iconBackgroundColor '#0b0b0c' --iconBackgroundColorDark '#0b0b0c'
       - run: npx cap sync android
       - name: Dark status bar / theme
         run: |
