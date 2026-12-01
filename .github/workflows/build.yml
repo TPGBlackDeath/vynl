@@ -25,6 +25,12 @@ jobs:
           mkdir -p assets && cp icon-only.png icon-foreground.png icon-background.png assets/
           npx --yes @capacitor/assets generate --android
       - run: npx cap sync android
+      - name: Native code (gallery save)
+        run: |
+          d=android/app/src/main/java/com/jakob/cover
+          mkdir -p $d
+          cp VynlPlugin.java MainActivity.java $d/
+          sed -i 's#</manifest>#<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" /></manifest>#' android/app/src/main/AndroidManifest.xml
       - name: Dark status bar / theme
         run: |
           f=android/app/src/main/res/values/styles.xml
