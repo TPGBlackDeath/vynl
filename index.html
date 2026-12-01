@@ -16,9 +16,9 @@
   html,body { margin:0; }
   body { padding-top:env(safe-area-inset-top); padding-bottom:env(safe-area-inset-bottom); background:var(--bg); color:var(--txt); font-family:system-ui,-apple-system,"Segoe UI",sans-serif; min-height:100vh; }
   .wrap { max-width:1180px; margin:0 auto; padding:28px 20px 48px; }
-  header { display:flex; align-items:center; gap:12px; margin-bottom:22px; }
+  header { display:flex; align-items:center; justify-content:center; margin-bottom:22px; }
   .logo { width:34px; height:34px; border-radius:50%; background:radial-gradient(circle at 50% 50%, var(--bg) 0 14%, #2a2a2e 15% 100%); border:2px solid var(--acc); }
-  h1 { font:700 20px Montserrat,system-ui,sans-serif; margin:0; letter-spacing:-.01em; }
+  h1 { font:800 30px Montserrat,system-ui,sans-serif; margin:0; letter-spacing:.02em; text-align:center; }
   h1 span { color:var(--mut); font-weight:500; }
 
   .bar { display:flex; gap:10px; background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:8px; }
@@ -97,7 +97,7 @@
 </head>
 <body>
 <div class="wrap" id="app">
-  <header><div class="logo"></div><h1>Cover Studio <span>· Spotify → vinyl</span></h1></header>
+  <header><h1>Vynl</h1></header>
 
   <form class="bar" id="f">
     <input id="url" placeholder="Paste a Spotify track or album link …" autocomplete="off" spellcheck="false" autofocus>
@@ -162,7 +162,7 @@
         <button class="pri" id="dlv" type="button">Download PNG</button>
         <div class="two">
           <button id="dl" type="button">Cover (JPG)</button>
-          <a id="open" target="_blank" rel="noopener">Open image</a>
+          <button id="open" type="button">Share</button>
         </div>
       </div>
     </aside>
@@ -538,7 +538,14 @@ function setStatus(kind, msg) {
 }
 
 /* ---------- network ---------- */
+const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36', 'Accept-Language': 'en-US,en;q=0.9' };
+async function nget(url, ms) {   // native HTTP (no CORS) – only inside the Android app
+  const r = await window.Capacitor.Plugins.CapacitorHttp.get({ url, headers: UA, connectTimeout: ms, readTimeout: ms });
+  const txt = typeof r.data === 'string' ? r.data : JSON.stringify(r.data);
+  return { ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => JSON.parse(txt), text: async () => txt };
+}
 async function fetchT(url, ms) {
+  if (NATIVE && /^https:\/\/(open\.spotify\.com|api\.song\.link)\//.test(url)) return nget(url, ms);
   const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
   try { return await fetch(url, { signal: ac.signal }); } finally { clearTimeout(t); }
 }
@@ -591,7 +598,7 @@ async function findArtist(url, my) {
     return ok(e && e.artistName);
   })();
   // pages via proxies: fetched once, parsed two ways
-  const pages = targets.flatMap(t => via.map(v => fetchT(v(t), 7000).then(r => r.text())));
+  const pages = targets.flatMap(t => [...(NATIVE ? [nget(t, 8000).then(r => r.text())] : []), ...via.map(v => fetchT(v(t), 7000).then(r => r.text()))]);
   pages.forEach(p => p.catch(() => {}));
   const structured = [odesli, ...pages.map(p => p.then(h => ok(parseStructured(h))))];
   const textual = pages.map(p => p.then(h => ok(parseText(h))));
@@ -626,7 +633,7 @@ async function load(url) {
     state.blob = blob; state.full = full; state.prev = prev;
     if (state.imgUrl) URL.revokeObjectURL(state.imgUrl);
     state.imgUrl = URL.createObjectURL(blob);
-    $('img').src = state.imgUrl; $('open').href = state.imgUrl;
+    $('img').src = state.imgUrl;
     $('tname').textContent = d.title || '';
     $('meta').textContent = full.width + ' × ' + full.height + ' px';
     $('app').classList.add('ready'); $('chk').classList.remove('hide');
@@ -649,32 +656,67 @@ $('url').addEventListener('paste', () => setTimeout(() => { const u = $('url').v
 /* ---------- export ---------- */
 const safe = s => (s || 'cover').replace(/[\\/:*?"<>|]/g, '');
 const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+const V = NATIVE ? window.Capacitor.registerPlugin('Vynl') : null;
 const toB64 = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(b); });
-async function saveNative(blob, name) {
+async function galleryNative(blob, name) {   // straight into the gallery (Pictures/Vynl)
+  try { await V.saveImage({ data: await toB64(blob), name, mime: blob.type || 'image/png' }); setStatus('', 'Saved to gallery · Pictures/Vynl'); }
+  catch (e) { setStatus('err', 'Save failed: ' + (e && e.message || e)); }
+}
+async function shareNative(blob, name) {   // Android share sheet
   try {
     const { Filesystem, Share } = window.Capacitor.Plugins;
     const f = await Filesystem.writeFile({ path: name, data: await toB64(blob), directory: 'CACHE' });
     await Share.share({ files: [f.uri] });
-  } catch (e) { if (!/cancel/i.test(String(e && e.message || e))) alert('Save failed: ' + (e && e.message || e)); }
+  } catch (e) { if (!/cancel/i.test(String(e && e.message || e))) setStatus('err', 'Share failed: ' + (e && e.message || e)); }
 }
-function save(blob, name) {
-  if (NATIVE) return saveNative(blob, name);
+function saveWeb(blob, name) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
-if (NATIVE) $('open').addEventListener('click', e => { e.preventDefault(); if (state.blob) save(state.blob, safe(state.title) + '.jpg'); });
+const save = (blob, name) => NATIVE ? galleryNative(blob, name) : saveWeb(blob, name);
+function pngName() {
+  const suffix = state.mode === 'story' ? '-story' : state.mode === 'storydisc' ? '-story-vinyl' : state.mode === 'card' ? '-card' : state.mode === 'disc' ? '-vinyl' : '-vinyl-sleeve';
+  return safe(state.title) + suffix + '.png';
+}
+function makePng(done) {
+  setTimeout(() => { const c = document.createElement('canvas'); render(c, state.full); c.toBlob(done, 'image/png'); }, 30);
+}
 $('dl').addEventListener('click', () => { if (state.blob) save(state.blob, safe(state.title) + '.jpg'); });
 $('dlv').addEventListener('click', () => {
   if (!state.full) return;
   const btn = $('dlv'), old = btn.textContent;
   btn.disabled = true; btn.textContent = 'Preparing …';
-  setTimeout(() => {
-    const c = document.createElement('canvas');
-    render(c, state.full);
-    const suffix = state.mode === 'story' ? '-story' : state.mode === 'storydisc' ? '-story-vinyl' : state.mode === 'card' ? '-card' : state.mode === 'disc' ? '-vinyl' : '-vinyl-sleeve';
-    c.toBlob(b => { save(b, safe(state.title) + suffix + '.png'); btn.disabled = false; btn.textContent = old; }, 'image/png');
-  }, 30);
+  makePng(b => { save(b, pngName()); btn.disabled = false; btn.textContent = old; });
 });
+$('open').addEventListener('click', () => {
+  if (!state.full) return;
+  const btn = $('open'), old = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Preparing …';
+  makePng(async b => {
+    const name = pngName();
+    if (NATIVE) await shareNative(b, name);
+    else {
+      const f = new File([b], name, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch {} }
+      else saveWeb(b, name);
+    }
+    btn.disabled = false; btn.textContent = old;
+  });
+});
+
+/* ---------- Spotify "Share" -> this app ---------- */
+let lastShared = '', lastAt = 0;
+function handleShared(t) {
+  const m = (t || '').match(/https?:\/\/\S*spotify\S*/i);
+  if (!m) return;
+  if (m[0] === lastShared && Date.now() - lastAt < 3000) return;   // listener + startup read can both deliver
+  lastShared = m[0]; lastAt = Date.now();
+  $('url').value = m[0]; load(m[0]);
+}
+if (NATIVE) {
+  V.addListener('shared', e => handleShared(e && e.text));
+  V.getSharedText().then(r => handleShared(r && r.text)).catch(() => {});
+}
 </script>
 </body>
 </html>
