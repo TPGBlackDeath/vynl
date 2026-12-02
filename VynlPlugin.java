@@ -51,7 +51,12 @@ public class VynlPlugin extends Plugin {
                 return;
             }
             OutputStream os = r.openOutputStream(u);
+            if (os == null) {
+                call.reject("could not open output stream");
+                return;
+            }
             os.write(bytes);
+            os.flush();
             os.close();
             if (Build.VERSION.SDK_INT >= 29) {
                 ContentValues f = new ContentValues();
@@ -61,8 +66,8 @@ public class VynlPlugin extends Plugin {
             JSObject ret = new JSObject();
             ret.put("uri", u.toString());
             call.resolve(ret);
-        } catch (Exception e) {
-            call.reject(String.valueOf(e.getMessage()));
+        } catch (Throwable e) {
+            call.reject(e.getClass().getSimpleName() + ": " + e.getMessage());
         }
     }
 

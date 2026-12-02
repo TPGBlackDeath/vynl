@@ -164,8 +164,8 @@
         <button class="sec-eq hide" id="eq" type="button">🎚 New equalizer</button>
         <button class="pri" id="dlv" type="button">Download PNG</button>
         <div class="two">
-          <button id="dl" type="button">Cover (JPG)</button>
-          <button id="open" type="button">Share</button>
+          <button id="dl" type="button">Download cover</button>
+          <button id="open" type="button">Share cover (JPG)</button>
         </div>
       </div>
     </aside>
@@ -673,19 +673,21 @@ function toast(msg, err) {
   const t = $('toast'); t.textContent = msg; t.className = (err ? 'err ' : '') + 'on';
   clearTimeout(toastT); toastT = setTimeout(() => { t.className = ''; }, err ? 9000 : 3200);
 }
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timed out')), ms))]);
+const nativePlugins = () => ((window.Capacitor && window.Capacitor.PluginHeaders) || []).map(h => h.name).join(',') || 'none';
 const errMsg = e => String((e && (e.message || e.errorMessage)) || e || 'unknown error');
 async function galleryNative(blob, name) {   // 1) gallery (Pictures/Vynl)  2) Documents/Vynl  3) share sheet
   let data;
   try { data = await toB64(blob); } catch (e) { toast('Could not read the image: ' + errMsg(e), true); return; }
   let e1;
-  try { await V.saveImage({ data, name, mime: blob.type || 'image/png' }); toast('Saved to gallery · Pictures/Vynl'); return; } catch (e) { e1 = e; }
+  try { await withTimeout(V.saveImage({ data, name, mime: blob.type || 'image/png' }), 20000); toast('Saved to gallery · Pictures/Vynl'); return; } catch (e) { e1 = e; }
   try {
     const { Filesystem } = window.Capacitor.Plugins;
-    await Filesystem.writeFile({ path: 'Vynl/' + name, data, directory: 'DOCUMENTS', recursive: true });
-    toast('Saved to Documents/Vynl (gallery failed: ' + errMsg(e1) + ')'); return;
+    await withTimeout(Filesystem.writeFile({ path: 'Vynl/' + name, data, directory: 'DOCUMENTS', recursive: true }), 20000);
+    toast('Saved to Documents/Vynl (gallery failed: ' + errMsg(e1) + ' · plugins: ' + nativePlugins() + ')', true); return;
   } catch (e2) {
     try { await shareNative(blob, name, true); }
-    catch (e3) { toast('Save failed: ' + errMsg(e1) + ' | ' + errMsg(e2) + ' | ' + errMsg(e3), true); }
+    catch (e3) { toast('Save failed: ' + errMsg(e1) + ' | ' + errMsg(e2) + ' | ' + errMsg(e3) + ' · plugins: ' + nativePlugins(), true); }
   }
 }
 async function shareNative(blob, name, rethrow) {   // Android share sheet
@@ -729,23 +731,19 @@ $('dlv').addEventListener('click', () => {
     busy(btn, false, old);
   });
 });
-$('open').addEventListener('click', () => {
-  if (!state.full) { toast('Load a song first.', true); return; }
+$('open').addEventListener('click', async () => {   // share the cover as JPG
+  if (!state.blob) { toast('Load a song first.', true); return; }
   const btn = $('open'), old = btn.textContent; busy(btn, true);
-  makePng(async b => {
-    try {
-      if (b) {
-        const name = pngName();
-        if (NATIVE) await shareNative(b, name);
-        else {
-          const f = new File([b], name, { type: 'image/png' });
-          if (navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch {} }
-          else saveWeb(b, name);
-        }
-      }
-    } catch (e) { toast('Share failed: ' + errMsg(e), true); }
-    busy(btn, false, old);
-  });
+  try {
+    const name = safe(state.title) + '.jpg';
+    if (NATIVE) await shareNative(state.blob, name);
+    else {
+      const f = new File([state.blob], name, { type: state.blob.type || 'image/jpeg' });
+      if (navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch {} }
+      else saveWeb(state.blob, name);
+    }
+  } catch (e) { toast('Share failed: ' + errMsg(e), true); }
+  busy(btn, false, old);
 });
 
 /* ---------- Spotify "Share" -> this app ---------- */
