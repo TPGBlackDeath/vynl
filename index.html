@@ -174,7 +174,7 @@
 
 <script>
 const $ = id => document.getElementById(id);
-const state = { bg: 'duo', full: null, prev: null, blob: null, title: '', mode: 'sleeve', artistTouched: false, token: 0 };
+const state = { bg: 'duo', full: null, prev: null, blob: null, title: '', mode: 'sleeve', artistTouched: false, token: 0, artistP: null, artistPending: false };
 try { const m = localStorage.getItem('cs-mode'); if (m) state.mode = m; const g = localStorage.getItem('cs-bg'); if (g) state.bg = g; } catch {}
 let eqBars = randomEq();
 const rotRad = () => (+$('rot').value * Math.PI) / 180;
@@ -593,7 +593,7 @@ function parseText(html) {   // regular page: <title> or og:description (languag
 function firstArtist(n) {
   return n.split(/,(?!\s*the\b)|\s+(?:feat\.?|ft\.?|featuring|with|x|×)\s+|\s*;\s*/i)[0].trim();
 }
-async function findArtist(url, my) {
+async function lookupArtist(url) {
   const page = url.split('?')[0].replace(/\/intl-[a-z-]+\//, '/');
   const mm = page.match(/open\.spotify\.com\/(track|album|episode|show)\/([A-Za-z0-9]+)/);
   const targets = [page]; if (mm) targets.push('https://open.spotify.com/embed/' + mm[1] + '/' + mm[2]);
@@ -613,7 +613,16 @@ async function findArtist(url, my) {
   const structured = pages.map(p => p.then(h => ok(parseStructured(h))));
   const textual = pages.map(p => p.then(h => ok(parseText(h))));
   let a = '';
-  try { a = await Promise.any(structured); } catch { try { a = await odesli; } catch { try { a = await Promise.any(textual); } catch {} } }
+  try { a = await withTimeout(Promise.any(structured), 7000); } catch { try { a = await odesli; } catch { try { a = await withTimeout(Promise.any(textual), 6000); } catch {} } }
+  return a;
+}
+async function findArtist(url, my) {
+  state.artistPending = true;
+  let a = '';
+  try {
+    a = await lookupArtist(url).catch(() => '');
+    if (!a && my === state.token) { await new Promise(r => setTimeout(r, 1200)); a = await lookupArtist(url).catch(() => ''); }   // one automatic retry
+  } finally { state.artistPending = false; }
   if (my !== state.token) return;
   if (a && !state.artistTouched && !$('tArtist').value) { $('tArtist').value = a; $('tArtist').placeholder = 'Artist'; redraw(); }
   else if (!a && !$('tArtist').value) { $('tArtist').placeholder = 'Artist'; $('artistHint').textContent = "Couldn't read the artist automatically, type it in."; }
@@ -632,7 +641,8 @@ async function load(url) {
     $('tTitle').value = d.title || '';
     $('tArtist').value = d.author_name || '';
     state.artistTouched = false;
-    if (!d.author_name) { $('tArtist').placeholder = 'Looking up artist …'; findArtist(url, my); }   // runs in the background, never blocks
+    state.artistP = null;
+    if (!d.author_name) { $('tArtist').placeholder = 'Looking up artist …'; state.artistP = findArtist(url, my); }   // runs in the background, never blocks
     setStatus('load', 'Loading image …');
     const blob = await getCover(d.thumbnail_url);
     if (my !== state.token) return;
@@ -672,6 +682,9 @@ let toastT = 0;
 function toast(msg, err) {
   const t = $('toast'); t.textContent = msg; t.className = (err ? 'err ' : '') + 'on';
   clearTimeout(toastT); toastT = setTimeout(() => { t.className = ''; }, err ? 9000 : 3200);
+}
+async function waitArtist() {   // exports wait for the artist lookup instead of racing it
+  if (state.artistPending && state.artistP) { toast('Looking up the artist …'); await Promise.race([state.artistP, new Promise(r => setTimeout(r, 12000))]); }
 }
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timed out')), ms))]);
 const nativePlugins = () => ((window.Capacitor && window.Capacitor.PluginHeaders) || []).map(h => h.name).join(',') || 'none';
@@ -721,11 +734,12 @@ function makePng(done) {
 function busy(btn, on, old) { btn.disabled = on; btn.textContent = on ? 'Preparing …' : old; }
 $('dl').addEventListener('click', async () => {
   if (!state.blob) { toast('Load a song first.', true); return; }
-  try { await save(state.blob, safe(state.title) + '.jpg'); } catch (e) { toast('Save failed: ' + errMsg(e), true); }
+  try { await waitArtist(); await save(state.blob, safe(state.title) + '.jpg'); } catch (e) { toast('Save failed: ' + errMsg(e), true); }
 });
-$('dlv').addEventListener('click', () => {
+$('dlv').addEventListener('click', async () => {
   if (!state.full) { toast('Load a song first.', true); return; }
   const btn = $('dlv'), old = btn.textContent; busy(btn, true);
+  await waitArtist();
   makePng(async b => {
     try { if (b) await save(b, pngName()); } catch (e) { toast('Save failed: ' + errMsg(e), true); }
     busy(btn, false, old);
