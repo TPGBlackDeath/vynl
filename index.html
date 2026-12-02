@@ -89,6 +89,9 @@
   .thumb div { min-width:0; font-size:13px; color:var(--mut); }
   .thumb b { display:block; color:var(--txt); font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .hide { display:none !important; }
+  #toast { position:fixed; left:50%; bottom:calc(24px + env(safe-area-inset-bottom)); transform:translate(-50%,20px); max-width:88vw; background:#1d1d21; color:var(--txt); border:1px solid var(--line); border-radius:14px; padding:12px 16px; font:600 13px Montserrat,system-ui,sans-serif; opacity:0; pointer-events:none; transition:.25s; z-index:50; text-align:center; box-shadow:0 8px 30px rgba(0,0,0,.5); }
+  #toast.on { opacity:1; transform:translate(-50%,0); }
+  #toast.err { border-color:#e5484d; color:#ffb4b6; }
   .sw-row { display:flex; gap:10px; }
   .swatch { width:36px; height:36px; padding:0; border-radius:50%; border:2px solid var(--line); box-shadow:inset 0 0 0 2px var(--panel); background:#444; transition:transform .12s, border-color .12s; }
   .swatch:hover { transform:scale(1.1); filter:none; }
@@ -364,7 +367,7 @@ function drawCard(c, bmp, txt) {
     return lines;
   };
   const block = (s, weight, size, yTop, maxBlockH, centerY) => {
-    if (!s) return;
+    if (!s) return 0;
     let f = size, lines;
     for (;;) {
       x.font = font(weight, f);
@@ -374,10 +377,12 @@ function drawCard(c, bmp, txt) {
     }
     if (centerY != null) yTop = centerY - lines.length * f * 1.2 / 2;   // block centred vertically
     lines.forEach((l, i) => x.fillText(l, tx, yTop + i * f * 1.2));
+    return yTop + lines.length * f * 1.2;   // bottom edge of the block
   };
-  block(txt.title, 700, H * 0.095, H * 0.065, H * 0.4);
+  const titleBottom = block(txt.title, 700, H * 0.095, H * 0.065, H * 0.4);
   x.fillStyle = 'rgba(' + inkAt(0.5) + ',0.88)';
-  block(txt.artist, 600, H * 0.055, H * 0.55, H * 0.25, H / 2);
+  const artistMaxH = Math.max(H * 0.07, Math.min(H * 0.25, 2 * (H / 2 - titleBottom - H * 0.03)));   // never collide with the title
+  block(txt.artist, 600, H * 0.055, H * 0.55, artistMaxH, H / 2);
 
   // random equalizer
   const bw = H * 0.016, step = H * 0.0235, base = H * 0.93, maxH = H * 0.075, minH = H * 0.012;
@@ -566,10 +571,15 @@ async function getCover(thumb) {
 function decodeEntities(str) {   // &amp; &quot; &#36; &#x2A; &eacute; … -> real characters
   const t = document.createElement('textarea'); t.innerHTML = str; return t.value;
 }
-function parseStructured(html) {   // embed page JSON: first artist's name, exact
-  const m = html.match(/"artists":\s*\[\s*\{[^\]]*?"name":\s*"((?:[^"\\]|\\.)*)"/);
-  if (!m) return '';
-  try { return JSON.parse('"' + m[1] + '"'); } catch { return m[1]; }
+function parseStructured(html) {   // embed page JSON: ALL artists of the song, exact names
+  const blk = html.match(/"artists":\s*\[(.*?)\]/s);
+  if (!blk) return '';
+  const names = [];
+  for (const m of blk[1].matchAll(/"name":\s*"((?:[^"\\]|\\.)*)"/g)) {
+    let n = m[1]; try { n = JSON.parse('"' + n + '"'); } catch {}
+    if (n && !names.includes(n)) names.push(n);
+  }
+  return names.join(', ');
 }
 function parseText(html) {   // regular page: <title> or og:description (language-independent)
   let m = html.match(/<title>[^<]*\sby\s([^<|]+?)\s*\|\s*Spotify/);   // greedy prefix: last " by "
@@ -577,7 +587,7 @@ function parseText(html) {   // regular page: <title> or og:description (languag
   m = html.match(/<meta property="og:description" content="([^"]+)"/) || html.match(/content="([^"]+)" property="og:description"/);
   if (!m) return '';
   const parts = decodeEntities(m[1]).split(' · ');
-  return /spotify/i.test(parts[0]) ? (parts[1] || '') : parts[0];   // "Listen to X on Spotify. Song · ARTIST · 2023"
+  return (/spotify/i.test(parts[0]) ? (parts[1] || '') : parts[0]);   // "Listen to X on Spotify. Song · ARTIST · 2023"
 }
 // several artists -> keep only the first ("A, B", "A feat. B", "A x B"); keeps names like "Tyler, The Creator"
 function firstArtist(n) {
@@ -588,7 +598,7 @@ async function findArtist(url, my) {
   const mm = page.match(/open\.spotify\.com\/(track|album|episode|show)\/([A-Za-z0-9]+)/);
   const targets = [page]; if (mm) targets.push('https://open.spotify.com/embed/' + mm[1] + '/' + mm[2]);
   const via = [u => u, u => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u), u => 'https://corsproxy.io/?' + encodeURIComponent(u), u => 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(u)];
-  const ok = n => { n = decodeEntities(n || '').trim(); if (!n || n.length > 80) throw new Error('bad'); return firstArtist(n); };
+  const ok = n => { n = decodeEntities(n || '').trim(); if (!n || n.length > 160) throw new Error('bad'); return n; };
   // Odesli (song.link): public CORS-enabled API, exact artist name
   const odesli = (async () => {
     const r = await fetchT('https://api.song.link/v1-alpha.1/links?userCountry=SI&url=' + encodeURIComponent(page), 9000);
@@ -600,10 +610,10 @@ async function findArtist(url, my) {
   // pages via proxies: fetched once, parsed two ways
   const pages = targets.flatMap(t => [...(NATIVE ? [nget(t, 8000).then(r => r.text())] : []), ...via.map(v => fetchT(v(t), 7000).then(r => r.text()))]);
   pages.forEach(p => p.catch(() => {}));
-  const structured = [odesli, ...pages.map(p => p.then(h => ok(parseStructured(h))))];
+  const structured = pages.map(p => p.then(h => ok(parseStructured(h))));
   const textual = pages.map(p => p.then(h => ok(parseText(h))));
   let a = '';
-  try { a = await Promise.any(structured); } catch { try { a = await Promise.any(textual); } catch {} }
+  try { a = await Promise.any(structured); } catch { try { a = await odesli; } catch { try { a = await Promise.any(textual); } catch {} } }
   if (my !== state.token) return;
   if (a && !state.artistTouched && !$('tArtist').value) { $('tArtist').value = a; $('tArtist').placeholder = 'Artist'; redraw(); }
   else if (!a && !$('tArtist').value) { $('tArtist').placeholder = 'Artist'; $('artistHint').textContent = "Couldn't read the artist automatically, type it in."; }
@@ -658,16 +668,36 @@ const safe = s => (s || 'cover').replace(/[\\/:*?"<>|]/g, '');
 const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 const V = NATIVE ? window.Capacitor.registerPlugin('Vynl') : null;
 const toB64 = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(b); });
-async function galleryNative(blob, name) {   // straight into the gallery (Pictures/Vynl)
-  try { await V.saveImage({ data: await toB64(blob), name, mime: blob.type || 'image/png' }); setStatus('', 'Saved to gallery · Pictures/Vynl'); }
-  catch (e) { setStatus('err', 'Save failed: ' + (e && e.message || e)); }
+let toastT = 0;
+function toast(msg, err) {
+  const t = $('toast'); t.textContent = msg; t.className = (err ? 'err ' : '') + 'on';
+  clearTimeout(toastT); toastT = setTimeout(() => { t.className = ''; }, err ? 9000 : 3200);
 }
-async function shareNative(blob, name) {   // Android share sheet
+const errMsg = e => String((e && (e.message || e.errorMessage)) || e || 'unknown error');
+async function galleryNative(blob, name) {   // 1) gallery (Pictures/Vynl)  2) Documents/Vynl  3) share sheet
+  let data;
+  try { data = await toB64(blob); } catch (e) { toast('Could not read the image: ' + errMsg(e), true); return; }
+  let e1;
+  try { await V.saveImage({ data, name, mime: blob.type || 'image/png' }); toast('Saved to gallery · Pictures/Vynl'); return; } catch (e) { e1 = e; }
+  try {
+    const { Filesystem } = window.Capacitor.Plugins;
+    await Filesystem.writeFile({ path: 'Vynl/' + name, data, directory: 'DOCUMENTS', recursive: true });
+    toast('Saved to Documents/Vynl (gallery failed: ' + errMsg(e1) + ')'); return;
+  } catch (e2) {
+    try { await shareNative(blob, name, true); }
+    catch (e3) { toast('Save failed: ' + errMsg(e1) + ' | ' + errMsg(e2) + ' | ' + errMsg(e3), true); }
+  }
+}
+async function shareNative(blob, name, rethrow) {   // Android share sheet
   try {
     const { Filesystem, Share } = window.Capacitor.Plugins;
     const f = await Filesystem.writeFile({ path: name, data: await toB64(blob), directory: 'CACHE' });
     await Share.share({ files: [f.uri] });
-  } catch (e) { if (!/cancel/i.test(String(e && e.message || e))) setStatus('err', 'Share failed: ' + (e && e.message || e)); }
+  } catch (e) {
+    if (/cancel/i.test(errMsg(e))) return;
+    if (rethrow) throw e;
+    toast('Share failed: ' + errMsg(e), true);
+  }
 }
 function saveWeb(blob, name) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
@@ -679,28 +709,42 @@ function pngName() {
   return safe(state.title) + suffix + '.png';
 }
 function makePng(done) {
-  setTimeout(() => { const c = document.createElement('canvas'); render(c, state.full); c.toBlob(done, 'image/png'); }, 30);
+  setTimeout(() => {
+    try {
+      const c = document.createElement('canvas'); render(c, state.full);
+      c.toBlob(b => { if (b) done(b); else { toast('Image is too large for this device.', true); done(null); } }, 'image/png');
+    } catch (e) { toast('Render failed: ' + errMsg(e), true); done(null); }
+  }, 30);
 }
-$('dl').addEventListener('click', () => { if (state.blob) save(state.blob, safe(state.title) + '.jpg'); });
+function busy(btn, on, old) { btn.disabled = on; btn.textContent = on ? 'Preparing …' : old; }
+$('dl').addEventListener('click', async () => {
+  if (!state.blob) { toast('Load a song first.', true); return; }
+  try { await save(state.blob, safe(state.title) + '.jpg'); } catch (e) { toast('Save failed: ' + errMsg(e), true); }
+});
 $('dlv').addEventListener('click', () => {
-  if (!state.full) return;
-  const btn = $('dlv'), old = btn.textContent;
-  btn.disabled = true; btn.textContent = 'Preparing …';
-  makePng(b => { save(b, pngName()); btn.disabled = false; btn.textContent = old; });
+  if (!state.full) { toast('Load a song first.', true); return; }
+  const btn = $('dlv'), old = btn.textContent; busy(btn, true);
+  makePng(async b => {
+    try { if (b) await save(b, pngName()); } catch (e) { toast('Save failed: ' + errMsg(e), true); }
+    busy(btn, false, old);
+  });
 });
 $('open').addEventListener('click', () => {
-  if (!state.full) return;
-  const btn = $('open'), old = btn.textContent;
-  btn.disabled = true; btn.textContent = 'Preparing …';
+  if (!state.full) { toast('Load a song first.', true); return; }
+  const btn = $('open'), old = btn.textContent; busy(btn, true);
   makePng(async b => {
-    const name = pngName();
-    if (NATIVE) await shareNative(b, name);
-    else {
-      const f = new File([b], name, { type: 'image/png' });
-      if (navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch {} }
-      else saveWeb(b, name);
-    }
-    btn.disabled = false; btn.textContent = old;
+    try {
+      if (b) {
+        const name = pngName();
+        if (NATIVE) await shareNative(b, name);
+        else {
+          const f = new File([b], name, { type: 'image/png' });
+          if (navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch {} }
+          else saveWeb(b, name);
+        }
+      }
+    } catch (e) { toast('Share failed: ' + errMsg(e), true); }
+    busy(btn, false, old);
   });
 });
 
@@ -718,5 +762,6 @@ if (NATIVE) {
   V.getSharedText().then(r => handleShared(r && r.text)).catch(() => {});
 }
 </script>
+<div id="toast"></div>
 </body>
 </html>
