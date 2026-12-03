@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Vynl" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/vynl_bg</item>
+        <item name="android:statusBarColor">@color/vynl_bg</item>
+        <item name="android:navigationBarColor">@color/vynl_bg</item>
+        <item name="android:colorAccent">#8B5CF6</item>
+        <item name="android:textColorPrimary">#F2F2F3</item>
+        <item name="android:colorControlActivated">#8B5CF6</item>
+    </style>
+</resources>
