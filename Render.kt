@@ -418,21 +418,21 @@ object Render {
         val visH: Float
         val vtop: Float
         if (noDisc) {
-            S = min(Wf * 0.92f, vh)
+            S = min(Wf * 0.92f, vh) * 0.9f
             visH = S
-            vtop = top + (vh - visH) * 0.35f
+            vtop = top + (vh - visH) * 0.5f
             coverX = (Wf - S) / 2f; coverY = vtop
         } else if (withCover) {
-            S = min(Wf * 0.92f, vh / 1.39f)
+            S = min(Wf * 0.92f, vh / 1.39f) * 0.9f
             visH = S * 1.39f
-            vtop = top + (vh - visH) * 0.35f
+            vtop = top + (vh - visH) * 0.5f
             coverX = (Wf - S) / 2f; coverY = vtop
             R = S * 0.485f
             cy = coverY + S * 0.905f
         } else {
-            R = min(Wf * 0.47f, vh / 2f)
+            R = min(Wf * 0.47f, vh / 2f) * 0.9f
             visH = R * 2f
-            vtop = top + (vh - visH) * 0.35f
+            vtop = top + (vh - visH) * 0.5f
             cy = vtop + R
         }
         val visBottom = vtop + visH
