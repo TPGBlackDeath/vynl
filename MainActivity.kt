@@ -431,10 +431,15 @@ class MainActivity : Activity() {
         lyrBox = LinearLayout(this)
         lyrBox.orientation = LinearLayout.VERTICAL
         lyrBox.visibility = View.GONE
-        val lsv = ScrollView(this)
+        val lsv = object : ScrollView(this) {
+            override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+                if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) parent.requestDisallowInterceptTouchEvent(true)
+                if (ev.actionMasked == android.view.MotionEvent.ACTION_UP || ev.actionMasked == android.view.MotionEvent.ACTION_CANCEL) parent.requestDisallowInterceptTouchEvent(false)
+                return super.dispatchTouchEvent(ev)
+            }
+        }
         lsv.background = shape(cBg, 12, 1, cLine)
         lsv.setPadding(dp(6), dp(6), dp(6), dp(6))
-        lsv.setOnTouchListener { v, _ -> v.parent.requestDisallowInterceptTouchEvent(true); false }
         lyrList = LinearLayout(this)
         lyrList.orientation = LinearLayout.VERTICAL
         lsv.addView(lyrList, ViewGroup.LayoutParams(-1, -2))
