@@ -6,6 +6,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.provider.MediaStore.Downloads;
 import android.util.Base64;
 
 import com.getcapacitor.JSObject;
@@ -31,21 +32,26 @@ public class VynlPlugin extends Plugin {
         String data = call.getString("data");
         String name = call.getString("name", "cover.png");
         String mime = call.getString("mime", "image/png");
+        boolean toDownloads = "downloads".equals(call.getString("dest", "pictures"));
         if (data == null) {
             call.reject("no data");
             return;
         }
         try {
             byte[] bytes = Base64.decode(data, Base64.DEFAULT);
+            if (toDownloads && Build.VERSION.SDK_INT < 29) {
+                call.reject("downloads need Android 10+");
+                return;
+            }
             ContentValues v = new ContentValues();
             v.put(MediaStore.Images.Media.DISPLAY_NAME, name);
             v.put(MediaStore.Images.Media.MIME_TYPE, mime);
             if (Build.VERSION.SDK_INT >= 29) {
-                v.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Vynl");
-                v.put(MediaStore.Images.Media.IS_PENDING, 1);
+                v.put(MediaStore.MediaColumns.RELATIVE_PATH, (toDownloads ? Environment.DIRECTORY_DOWNLOADS : Environment.DIRECTORY_PICTURES) + "/Vynl");
+                v.put(MediaStore.MediaColumns.IS_PENDING, 1);
             }
             ContentResolver r = getContext().getContentResolver();
-            Uri u = r.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+            Uri u = r.insert(toDownloads ? Downloads.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
             if (u == null) {
                 call.reject("insert failed");
                 return;
@@ -60,7 +66,7 @@ public class VynlPlugin extends Plugin {
             os.close();
             if (Build.VERSION.SDK_INT >= 29) {
                 ContentValues f = new ContentValues();
-                f.put(MediaStore.Images.Media.IS_PENDING, 0);
+                f.put(MediaStore.MediaColumns.IS_PENDING, 0);
                 r.update(u, f, null, null);
             }
             JSObject ret = new JSObject();
