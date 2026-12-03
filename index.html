@@ -638,9 +638,30 @@ function parseText(html) {   // regular page: <title> or og:description (languag
 function firstArtist(n) {
   return n.split(/,(?!\s*the\b)|\s+(?:feat\.?|ft\.?|featuring|with|x|×)\s+|\s*;\s*/i)[0].trim();
 }
-async function lookupArtist(url) {
+function parseLinks(html) {   // embed page: <a href=".../artist/ID">Name</a>
+  const names = [];
+  for (const m of html.matchAll(/open\.spotify\.com\/artist\/[A-Za-z0-9]{22}[^"']*["'][^>]*>([^<]{1,80})</g)) { const n = decodeEntities(m[1]).trim(); if (n && !names.includes(n)) names.push(n); }
+  return names.join(', ');
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function lookupArtist(url, diag) {
+  diag = diag || [];
   const page = url.split('?')[0].replace(/\/intl-[a-z-]+\//, '/');
   const mm = page.match(/open\.spotify\.com\/(track|album|episode|show)\/([A-Za-z0-9]+)/);
+  // 1) one direct request for the embed page (fast, no proxies) – two tries
+  if (mm) {
+    const embed = 'https://open.spotify.com/embed/' + mm[1] + '/' + mm[2];
+    for (let i = 0; i < 2; i++) {
+      try {
+        const r = await withTimeout(fetchT(embed, 9000), 10000);
+        const h = await r.text();
+        const n = decodeEntities(parseStructured(h) || parseLinks(h)).trim();
+        if (n && n.length <= 160) return n;
+        diag.push('embed ' + r.status + ' no artist');
+      } catch (e) { diag.push('embed ' + (e && e.message || e)); }
+      await sleep(600);
+    }
+  }
   const targets = [page]; if (mm) targets.push('https://open.spotify.com/embed/' + mm[1] + '/' + mm[2]);
   const via = [u => u, u => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u), u => 'https://corsproxy.io/?' + encodeURIComponent(u), u => 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(u)];
   const ok = n => { n = decodeEntities(n || '').trim(); if (!n || n.length > 160) throw new Error('bad'); return n; };
@@ -663,14 +684,13 @@ async function lookupArtist(url) {
 }
 async function findArtist(url, my) {
   state.artistPending = true;
-  let a = '';
+  let a = ''; const diag = [];
   try {
-    a = await lookupArtist(url).catch(() => '');
-    if (!a && my === state.token) { await new Promise(r => setTimeout(r, 1200)); a = await lookupArtist(url).catch(() => ''); }   // one automatic retry
+    a = await lookupArtist(url, diag).catch(() => '');
   } finally { state.artistPending = false; }
   if (my !== state.token) return;
   if (a && !state.artistTouched && !$('tArtist').value) { $('tArtist').value = a; $('tArtist').placeholder = 'Artist'; redraw(); }
-  else if (!a && !$('tArtist').value) { $('tArtist').placeholder = 'Artist'; $('artistHint').textContent = "Couldn't read the artist automatically, type it in."; }
+  else if (!a && !$('tArtist').value) { $('tArtist').placeholder = 'Artist'; $('artistHint').textContent = "Couldn't read the artist automatically, type it in." + (diag.length ? ' (' + diag.slice(0, 3).join('; ') + ')' : ''); }
 }
 
 /* ---------- lyrics (LRCLIB) ---------- */
@@ -686,20 +706,32 @@ function lyrSet(kind, msg) {   // kind: load | none | ok
     b.addEventListener('click', () => fetchLyrics(state.token)); m.appendChild(b);
   }
 }
+const lnorm = t => (t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/\b(feat|ft|featuring)\b.*$/, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+const lyrText = h => !h || h.instrumental ? '' : (h.plainLyrics || String(h.syncedLyrics || '').replace(/\[[^\]]*\]\s*/g, '')).trim();
 async function fetchLyrics(my) {
   state.lyr = []; state.lyrSel = []; lyrSet('load', 'Looking for lyrics …'); redraw();
-  const artist = ($('tArtist').value || '').split(',')[0].trim(), title = $('tTitle').value.trim();
+  const full = ($('tArtist').value || '').trim(), title = $('tTitle').value.trim();
+  const artists = [...new Set([...full.split(/,\s*/), full].map(a => a.trim()).filter(Boolean))].slice(0, 4);
+  const titles = lyrCands(title), nT = titles.map(lnorm), nA = artists.map(lnorm);
+  const sameTrack = h => { const n = lnorm(h.trackName); return nT.some(t => t && (n === t || n.startsWith(t + ' ') || t.startsWith(n + ' '))); };
+  const sameArtist = h => { const n = lnorm(h.artistName); return !nA.length || nA.some(a => a && (n.includes(a) || a.includes(n))); };
+  const J = async u => { try { const r = await fetchT(u, 9000); return r.ok ? await r.json() : null; } catch { return null; } };
+  const Q = o => Object.entries(o).filter(([, v]) => v).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
   let found = '';
-  try {
-    for (const t of lyrCands(title)) {
-      const u = 'https://lrclib.net/api/search?track_name=' + encodeURIComponent(t) + (artist ? '&artist_name=' + encodeURIComponent(artist) : '');
-      const r = await fetchT(u, 9000);
-      if (!r.ok) continue;
-      const arr = await r.json();
-      const hit = (arr || []).find(i => (i.plainLyrics || i.syncedLyrics || '').trim());
-      if (hit) { found = hit.plainLyrics || String(hit.syncedLyrics).replace(/\[[^\]]*\]\s*/g, ''); break; }
+  // 1) exact lookups
+  for (const t of titles) { for (const a of artists) {
+    const h = await J('https://lrclib.net/api/get?' + Q({ track_name: t, artist_name: a }));
+    if (h && sameTrack(h) && lyrText(h)) { found = lyrText(h); break; }
+  } if (found) break; }
+  // 2) searches – the result must really be the same song and artist
+  if (!found) for (const t of titles) {
+    for (const u of ['https://lrclib.net/api/search?' + Q({ track_name: t, artist_name: artists[0] }), 'https://lrclib.net/api/search?' + Q({ q: (artists[0] || '') + ' ' + t })]) {
+      const arr = await J(u);
+      const hit = (arr || []).find(h => sameTrack(h) && sameArtist(h) && lyrText(h));
+      if (hit) { found = lyrText(hit); break; }
     }
-  } catch {}
+    if (found) break;
+  }
   if (my !== state.token) return;
   const lines = found.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   if (!lines.length) { lyrSet('none', 'Lyrics not available for this song.'); return; }
