@@ -557,7 +557,7 @@ document.querySelectorAll('#seg button').forEach(b => b.addEventListener('click'
 setMode(state.mode);
 
 $('tTitle').addEventListener('input', redraw);
-$('tArtist').addEventListener('input', () => { state.artistTouched = true; $('artistHint').textContent = ''; redraw(); });
+$('tArtist').addEventListener('input', () => { clearTimeout(state.lyrT); if (state.lyrNeedArtist || $('lyrMsg').textContent.startsWith('Lyrics not')) state.lyrT = setTimeout(() => fetchLyrics(state.token), 1200); state.artistTouched = true; $('artistHint').textContent = ''; redraw(); });
 ['cTitle', 'cArtist'].forEach(id => $(id).addEventListener('change', redraw));
 function setRot(v) { $('rot').value = v; $('rotv').textContent = v + '°'; $('rot').style.setProperty('--p', (v / 360 * 100) + '%'); redraw(); }
 $('rot').addEventListener('input', () => setRot(+$('rot').value));
@@ -643,7 +643,7 @@ function parseLinks(html) {   // embed page: <a href=".../artist/ID">Name</a>
   for (const m of html.matchAll(/open\.spotify\.com\/artist\/[A-Za-z0-9]{22}[^"']*["'][^>]*>([^<]{1,80})</g)) { const n = decodeEntities(m[1]).trim(); if (n && !names.includes(n)) names.push(n); }
   return names.join(', ');
 }
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 async function lookupArtist(url, diag) {
   diag = diag || [];
   const page = url.split('?')[0].replace(/\/intl-[a-z-]+\//, '/');
@@ -712,9 +712,11 @@ async function fetchLyrics(my) {
   state.lyr = []; state.lyrSel = []; lyrSet('load', 'Looking for lyrics …'); redraw();
   const full = ($('tArtist').value || '').trim(), title = $('tTitle').value.trim();
   const artists = [...new Set([...full.split(/,\s*/), full].map(a => a.trim()).filter(Boolean))].slice(0, 4);
+  if (!artists.length) { state.lyrNeedArtist = true; lyrSet('none', 'Type the artist, then lyrics are searched again.'); return; }
+  state.lyrNeedArtist = false;
   const titles = lyrCands(title), nT = titles.map(lnorm), nA = artists.map(lnorm);
   const sameTrack = h => { const n = lnorm(h.trackName); return nT.some(t => t && (n === t || n.startsWith(t + ' ') || t.startsWith(n + ' '))); };
-  const sameArtist = h => { const n = lnorm(h.artistName); return !nA.length || nA.some(a => a && (n.includes(a) || a.includes(n))); };
+  const sameArtist = h => { const n = lnorm(h.artistName); return nA.some(a => a && (n.includes(a) || a.includes(n))); };
   const J = async u => { try { const r = await fetchT(u, 9000); return r.ok ? await r.json() : null; } catch { return null; } };
   const Q = o => Object.entries(o).filter(([, v]) => v).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
   let found = '';
@@ -818,7 +820,7 @@ function toast(msg, err) {
 async function waitArtist() {   // exports wait for the artist lookup instead of racing it
   if (state.artistPending && state.artistP) { toast('Looking up the artist …'); await Promise.race([state.artistP, new Promise(r => setTimeout(r, 12000))]); }
 }
-const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timed out')), ms))]);
+function withTimeout(p, ms) { return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timed out')), ms))]); }
 const nativePlugins = () => ((window.Capacitor && window.Capacitor.PluginHeaders) || []).map(h => h.name).join(',') || 'none';
 const errMsg = e => String((e && (e.message || e.errorMessage)) || e || 'unknown error');
 async function galleryNative(blob, name) {   // 1) gallery (Pictures/Vynl)  2) Documents/Vynl  3) share sheet
