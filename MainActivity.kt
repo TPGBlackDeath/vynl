@@ -125,6 +125,20 @@ class MainActivity : Activity() {
         return g
     }
 
+    private fun shade(c: Int, f: Float): Int {
+        val r = Color.red(c); val g = Color.green(c); val b = Color.blue(c)
+        return if (f >= 0) Color.rgb((r + (255 - r) * f).toInt(), (g + (255 - g) * f).toInt(), (b + (255 - b) * f).toInt())
+        else Color.rgb((r * (1 + f)).toInt(), (g * (1 + f)).toInt(), (b * (1 + f)).toInt())
+    }
+
+    private fun pressable(color: Int, radius: Int, stroke: Int = 0, strokeColor: Int = 0, primary: Boolean = false): android.graphics.drawable.StateListDrawable {
+        val sl = android.graphics.drawable.StateListDrawable()
+        val base = if (color == Color.TRANSPARENT) Color.argb(60, 255, 255, 255) else if (primary) shade(color, -0.25f) else shade(color, 0.22f)
+        sl.addState(intArrayOf(android.R.attr.state_pressed), shape(base, radius, stroke, strokeColor))
+        sl.addState(intArrayOf(), shape(color, radius, stroke, strokeColor))
+        return sl
+    }
+
     private fun lp(w: Int, h: Int, top: Int = 0, weight: Float = 0f): LinearLayout.LayoutParams {
         val p = LinearLayout.LayoutParams(w, h, weight)
         p.topMargin = dp(top)
@@ -139,13 +153,15 @@ class MainActivity : Activity() {
         b.setTextColor(if (primary) Color.WHITE else cTxt)
         b.textSize = if (small) 12f else 14f
         b.typeface = weight(600)
-        b.background = shape(if (primary) cAcc else cPanel2, if (small) 9 else 12)
-        val h = dp(if (small) 34 else 46)
+        b.background = pressable(if (primary) cAcc else cPanel2, if (small) 9 else 12, primary = primary)
+        val h = dp(if (small) 38 else 50)
         b.minHeight = h
         b.minimumHeight = h
         b.minWidth = 0
         b.minimumWidth = 0
-        b.setPadding(dp(if (small) 12 else 16), 0, dp(if (small) 12 else 16), 0)
+        b.setPadding(dp(if (small) 10 else 12), dp(if (small) 8 else 12), dp(if (small) 10 else 12), dp(if (small) 8 else 12))
+        b.setSingleLine(true)
+        b.setAutoSizeTextTypeUniformWithConfiguration(10, if (small) 12 else 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
         return b
     }
 
@@ -345,11 +361,11 @@ class MainActivity : Activity() {
             b.stateListAnimator = null
             b.textSize = 12f
             b.typeface = weight(600)
-            b.minHeight = dp(44)
-            b.minimumHeight = dp(44)
+            b.minHeight = dp(56)
+            b.minimumHeight = dp(56)
             b.minWidth = 0
             b.minimumWidth = 0
-            b.setPadding(dp(4), dp(6), dp(4), dp(6))
+            b.setPadding(dp(4), dp(10), dp(4), dp(10))
             b.setOnClickListener { setMode(key) }
             modeBtns[key] = b
             val blp = LinearLayout.LayoutParams(0, -2, 1f)
@@ -545,7 +561,7 @@ class MainActivity : Activity() {
         eqBtn.setOnClickListener { eq = Render.randomEq(); redraw() }
         pngBtn.setOnClickListener { exportPng() }
         coverBtn.setOnClickListener { exportCover() }
-        shareBtn.setOnClickListener { shareCover() }
+        shareBtn.setOnClickListener { sharePng() }
     }
 
     private val lyrRetryRun = Runnable { fetchLyrics(token) }
@@ -574,7 +590,7 @@ class MainActivity : Activity() {
         getSharedPreferences("vynl", Context.MODE_PRIVATE).edit().putString("mode", m).apply()
         for ((k, b) in modeBtns) {
             val on = k == m
-            b.background = if (on) shape(cPanel2, 10, 1, cLine) else shape(Color.TRANSPARENT, 10)
+            b.background = if (on) pressable(cPanel2, 10, 1, cLine) else pressable(Color.TRANSPARENT, 10)
             b.setTextColor(if (on) cTxt else cMut)
         }
         val designed = m == "card" || m == "story" || m == "storydisc"
@@ -850,12 +866,31 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun shareCover() {
-        val b = coverBytes ?: return
-        try {
-            Store.share(this, b, safe(title) + ".jpg", "image/jpeg")
-        } catch (e: Throwable) {
-            note("Share failed: " + e.javaClass.simpleName + ": " + e.message, true)
+    private fun sharePng() {
+        val f = full ?: return
+        val old = "Share"
+        busy(shareBtn, true, old)
+        val name = pngName()
+        io.execute {
+            try {
+                try { artistFuture?.get(12, TimeUnit.SECONDS) } catch (e: Exception) { }
+                val latch = CountDownLatch(1)
+                var o: Opts? = null
+                ui.post { o = snapshot(); latch.countDown() }
+                latch.await()
+                val bm = Render.render(f, o!!)
+                val bos = ByteArrayOutputStream()
+                bm.compress(Bitmap.CompressFormat.PNG, 100, bos)
+                bm.recycle()
+                val bytes = bos.toByteArray()
+                ui.post {
+                    busy(shareBtn, false, old)
+                    try { Store.share(this, bytes, name, "image/png") }
+                    catch (e: Throwable) { note("Share failed: " + e.javaClass.simpleName + ": " + e.message, true) }
+                }
+            } catch (e: Throwable) {
+                ui.post { note("Share failed: " + e.javaClass.simpleName + ": " + e.message, true); busy(shareBtn, false, old) }
+            }
         }
     }
 }

@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
@@ -125,7 +126,10 @@ object Render {
     private fun drawDisc(c: Canvas, bmp: Bitmap, cx: Float, cy: Float, R: Float, txt: Txt, rot: Float) {
         val D = R * 2f
         val u = D / 1000f
-        val layer = c.saveLayer(cx - R - 2f, cy - R - 2f, cx + R + 2f, cy + R + 2f, null)
+        val layer = c.save()
+        val clipP = Path()
+        clipP.addCircle(cx, cy, R, Path.Direction.CW)
+        c.clipPath(clipP)
         c.save()
         c.translate(cx, cy)
         c.rotate(rot)
@@ -202,9 +206,6 @@ object Render {
         c.drawCircle(cx, cy, R * 0.2f, lp)
 
         // round mask
-        val mp = Paint(Paint.ANTI_ALIAS_FLAG)
-        mp.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
-        c.drawCircle(cx, cy, R, mp)
         c.restoreToCount(layer)
 
         val op = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -294,7 +295,10 @@ object Render {
         val c = Canvas(out)
         val Wf = W.toFloat(); val Hf = H.toFloat()
         val coverX = Wf - Hf
-        val layer = c.saveLayer(0f, 0f, Wf, Hf, null)
+        val layer = c.save()
+        val cardClip = Path()
+        cardClip.addRoundRect(RectF(0f, 0f, Wf, Hf), Hf * 0.06f, Hf * 0.06f, Path.Direction.CW)
+        c.clipPath(cardClip)
 
         val (c1, c2) = bgPair(bmp, o.bg)
         val bp = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -353,9 +357,6 @@ object Render {
         }
 
         // rounded corners
-        val mp = Paint(Paint.ANTI_ALIAS_FLAG)
-        mp.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
-        c.drawRoundRect(RectF(0f, 0f, Wf, Hf), Hf * 0.06f, Hf * 0.06f, mp)
         c.restoreToCount(layer)
         return out
     }
