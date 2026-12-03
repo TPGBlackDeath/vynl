@@ -351,7 +351,7 @@ class MainActivity : Activity() {
             lb.textSize = 12f
             lb.typeface = weight(600)
             lb.gravity = Gravity.CENTER
-            cell.addView(ic, LinearLayout.LayoutParams(-1, dp(78)))
+            cell.addView(ic, LinearLayout.LayoutParams(-1, dp(88)))
             cell.addView(lb, lp(-1, -2, 6))
             cell.setOnClickListener { setMode(key) }
             tiles[key] = ic; tileLbl[key] = lb
@@ -942,56 +942,82 @@ class StyleIcon(ctx: Context, private val kind: String) : View(ctx) {
         st.strokeWidth = 2 * d
         st.color = if (on) 0xFF8B5CF6.toInt() else 0xFF27272B.toInt()
         c.drawRoundRect(RectF(d, d, w - d, h - d), r, r, st)
-        val cx = w / 2; val cy = h / 2; val u = h * 0.3f
+
         val f = 0xFFCFCFD8.toInt(); val g = 0xFF6B6B78.toInt(); val dk = 0xFF111111.toInt(); val cd = 0xFF2A2A33.toInt()
-        st.strokeWidth = 1.6f * d
+        // real export proportions (width x height in "cover widths")
+        val aw: Float; val ah: Float
+        when (kind) {
+            "sleeve" -> { aw = 1.48f; ah = 1f }
+            "disc" -> { aw = 1f; ah = 1f }
+            "card" -> { aw = 2.1f; ah = 1f }
+            else -> { aw = 1f; ah = 1.778f }
+        }
+        val k = minOf(w * 0.72f / aw, h * 0.76f / ah)
+        c.save()
+        c.translate((w - aw * k) / 2f, (h - ah * k) / 2f)
+        c.scale(k, k)
+        st.strokeWidth = 1.6f * d / k
         fun circ(x: Float, y: Float, rad: Float, fill: Int) {
             fl.color = fill; c.drawCircle(x, y, rad, fl); st.color = f; c.drawCircle(x, y, rad, st)
         }
+        fun ring(x: Float, y: Float, rad: Float) { st.color = g; c.drawCircle(x, y, rad, st) }
+        fun hole(x: Float, y: Float, rad: Float) { fl.color = f; c.drawCircle(x, y, rad, fl) }
         fun box(l: Float, t: Float, rt: Float, b: Float, fill: Int, rad: Float) {
             fl.color = fill; c.drawRoundRect(RectF(l, t, rt, b), rad, rad, fl)
             st.color = f; c.drawRoundRect(RectF(l, t, rt, b), rad, rad, st)
         }
         fun bar(l: Float, t: Float, rt: Float, b: Float, fill: Int) {
-            fl.color = fill; c.drawRoundRect(RectF(l, t, rt, b), 2 * d, 2 * d, fl)
+            fl.color = fill; c.drawRoundRect(RectF(l, t, rt, b), 0.01f, 0.01f, fl)
         }
-        fun hole(x: Float, y: Float) { fl.color = f; c.drawCircle(x, y, 0.13f * u, fl) }
+        fun eq(cx: Float, y: Float, wTot: Float) {
+            val n = 9; val step = wTot / n
+            for (i in 0 until n) {
+                val hh = 0.02f + 0.045f * (((i * 5) % 7) / 6f)
+                bar(cx - wTot / 2 + i * step, y - hh, cx - wTot / 2 + i * step + step * 0.6f, y, g)
+            }
+        }
+        fun texts(bottom: Float) {
+            bar(0.3f, bottom + 0.06f, 0.7f, bottom + 0.11f, f)
+            bar(0.38f, bottom + 0.14f, 0.62f, bottom + 0.175f, g)
+            eq(0.5f, 1.70f, 0.3f)
+        }
         when (kind) {
             "sleeve" -> {
-                circ(cx - 0.5f * u, cy, 0.95f * u, dk); hole(cx - 0.5f * u, cy)
-                box(cx - 0.3f * u, cy - 0.95f * u, cx + 1.6f * u, cy + 0.95f * u, g, 2 * d)
+                circ(0.48f, 0.5f, 0.48f, dk); ring(0.48f, 0.5f, 0.2f * 0.48f); hole(0.48f, 0.5f, 0.035f * 0.48f)
+                box(0.48f, 0f, 1.48f, 1f, g, 0.01f)
             }
             "disc" -> {
-                circ(cx, cy, 1.0f * u, dk)
-                st.color = g; c.drawCircle(cx, cy, 0.55f * u, st)
-                hole(cx, cy)
+                circ(0.5f, 0.5f, 0.5f, dk); ring(0.5f, 0.5f, 0.2f * 0.5f + 0.0f); ring(0.5f, 0.5f, 0.32f)
+                hole(0.5f, 0.5f, 0.035f * 0.5f + 0.01f)
             }
             "card" -> {
-                box(cx - 1.4f * u, cy - 0.85f * u, cx + 1.4f * u, cy + 0.85f * u, cd, 0.3f * u)
-                bar(cx - 1.2f * u, cy - 0.5f * u, cx - 0.4f * u, cy - 0.4f * u, f)
-                bar(cx - 1.2f * u, cy - 0.2f * u, cx - 0.7f * u, cy - 0.12f * u, g)
-                circ(cx + 0.1f * u, cy, 0.6f * u, dk)
-                box(cx + 0.4f * u, cy - 0.6f * u, cx + 1.3f * u, cy + 0.6f * u, g, 1 * d)
+                box(0f, 0f, 2.1f, 1f, cd, 0.06f)
+                bar(0.065f, 0.13f, 0.5f, 0.22f, f)
+                bar(0.065f, 0.46f, 0.3f, 0.52f, g)
+                for (i in 0 until 9) {
+                    val hh = 0.02f + 0.06f * (((i * 5) % 7) / 6f)
+                    bar(0.065f + i * 0.047f, 0.93f - hh, 0.065f + i * 0.047f + 0.03f, 0.93f, g)
+                }
+                circ(1.195f, 0.5f, 0.485f, dk); hole(1.195f, 0.5f, 0.02f)
+                box(1.1f, 0f, 2.1f, 1f, g, 0.02f)
             }
             "storycover" -> {
-                box(cx - 0.65f * u, cy - 1.15f * u, cx + 0.65f * u, cy + 1.15f * u, cd, 0.3f * u)
-                box(cx - 0.45f * u, cy - 0.85f * u, cx + 0.45f * u, cy + 0.05f * u, g, 1 * d)
-                bar(cx - 0.4f * u, cy + 0.4f * u, cx + 0.4f * u, cy + 0.5f * u, f)
-                bar(cx - 0.25f * u, cy + 0.7f * u, cx + 0.25f * u, cy + 0.78f * u, g)
+                box(0f, 0f, 1f, 1.778f, cd, 0.06f)
+                box(0.04f, 0.215f, 0.96f, 1.135f, g, 0.01f)
+                texts(1.135f)
             }
             "story" -> {
-                box(cx - 0.65f * u, cy - 1.15f * u, cx + 0.65f * u, cy + 1.15f * u, cd, 0.3f * u)
-                circ(cx, cy - 0.35f * u, 0.5f * u, dk)
-                box(cx - 0.45f * u, cy - 0.9f * u, cx + 0.45f * u, cy - 0.05f * u, g, 1 * d)
-                bar(cx - 0.4f * u, cy + 0.55f * u, cx + 0.4f * u, cy + 0.65f * u, f)
-                bar(cx - 0.25f * u, cy + 0.8f * u, cx + 0.25f * u, cy + 0.88f * u, g)
+                box(0f, 0f, 1f, 1.778f, cd, 0.06f)
+                circ(0.5f, 0.922f, 0.446f, dk); hole(0.5f, 0.922f, 0.02f)
+                box(0.04f, 0.089f, 0.96f, 1.009f, g, 0.01f)
+                texts(1.368f)
             }
             else -> {
-                box(cx - 0.65f * u, cy - 1.15f * u, cx + 0.65f * u, cy + 1.15f * u, cd, 0.3f * u)
-                circ(cx, cy - 0.4f * u, 0.55f * u, dk); hole(cx, cy - 0.4f * u)
-                bar(cx - 0.4f * u, cy + 0.55f * u, cx + 0.4f * u, cy + 0.65f * u, f)
-                bar(cx - 0.25f * u, cy + 0.8f * u, cx + 0.25f * u, cy + 0.88f * u, g)
+                box(0f, 0f, 1f, 1.778f, cd, 0.06f)
+                circ(0.5f, 0.678f, 0.47f, dk); ring(0.5f, 0.678f, 0.094f); hole(0.5f, 0.678f, 0.02f)
+                texts(1.148f)
             }
         }
+        c.restore()
     }
 }

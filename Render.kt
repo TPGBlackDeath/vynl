@@ -106,6 +106,26 @@ object Render {
         return yTop + lines.size * f * 1.2f
     }
 
+    private fun measureBlock(s: String, weight: Int, size: Float, maxW: Float, maxH: Float): Float {
+        if (s.isEmpty()) return 0f
+        val p = textPaint(weight, Paint.Align.CENTER, Color.WHITE)
+        var f = size
+        var n: Int
+        while (true) {
+            p.textSize = f
+            n = wrapText(p, s, maxW).size
+            if (n * f * 1.2f <= maxH || f <= size * 0.4f) break
+            f *= 0.94f
+        }
+        return n * f * 1.2f
+    }
+
+    private fun measureLyrics(lines: List<String>, maxW: Float, size: Float): Float {
+        val p = textPaint(500, Paint.Align.CENTER, Color.WHITE, true)
+        p.textSize = size
+        return lines.flatMap { wrapText(p, it, maxW) }.size * size * 1.3f
+    }
+
     private fun drawLyrics(c: Canvas, lines: List<String>, px: Float, yTop: Float, maxW: Float, maxH: Float,
                            align: Paint.Align, size: Float, color: Int) {
         if (lines.isEmpty() || maxH < size * 1.3f) return
@@ -378,28 +398,45 @@ object Render {
         fun inkAt(t: Float): IntArray = if (lum(mix(c1, c2, t)) > 0.34f) intArrayOf(26, 26, 26) else intArrayOf(255, 255, 255)
         val ink = inkAt(0.78f)
 
-        var S = 0f; var coverX = 0f; var coverY = 0f
-        val R: Float
-        val cx = Wf / 2f
-        val cy: Float
-        if (noDisc) {
-            S = Wf * (if (hasLy) 0.66f else 0.84f)
-            coverX = (Wf - S) / 2f
-            coverY = Wf * 0.12f
-            R = 0f
-            cy = coverY + S
-        } else if (withCover) {
-            S = Wf * (if (hasLy) 0.62f else 0.8f)
-            coverX = (Wf - S) / 2f
-            coverY = Wf * 0.09f
-            R = S * 0.485f
-            cy = coverY + S + S * 0.39f - R
-        } else {
-            R = Wf * (if (hasLy) 0.38f else 0.45f)
-            cy = Wf * 0.09f + R + Wf * 0.04f
-        }
+        val maxW = Wf * 0.84f
+        val gapV = Wf * 0.06f
+        val titleH = measureBlock(txt.title, 700, Wf * 0.07f, maxW, Wf * 0.17f)
+        val artistH = measureBlock(txt.artist, 600, Wf * 0.042f, maxW, Wf * 0.1f)
+        val textFixed = gapV + titleH + (if (txt.artist.isNotEmpty()) Wf * 0.02f + artistH else 0f)
+        val bottomLimit = Hf - Wf * 0.16f
+        val top = Wf * 0.07f
+        val lyGap = if (hasLy) Wf * 0.045f else 0f
+        val availAll = bottomLimit - top - textFixed - lyGap
+        var lyH = 0f
+        if (hasLy) lyH = min(measureLyrics(txt.lyrics, maxW, Wf * 0.04f), max(Wf * 0.1f, availAll - Wf * 0.55f))
+        val vh = max(Wf * 0.3f, availAll - lyH)
 
-        // grooves continue over the background
+        var S = 0f; var coverX = 0f; var coverY = 0f
+        var R = 0f
+        val cx = Wf / 2f
+        var cy = 0f
+        val visH: Float
+        val vtop: Float
+        if (noDisc) {
+            S = min(Wf * 0.92f, vh)
+            visH = S
+            vtop = top + (vh - visH) * 0.35f
+            coverX = (Wf - S) / 2f; coverY = vtop
+        } else if (withCover) {
+            S = min(Wf * 0.92f, vh / 1.39f)
+            visH = S * 1.39f
+            vtop = top + (vh - visH) * 0.35f
+            coverX = (Wf - S) / 2f; coverY = vtop
+            R = S * 0.485f
+            cy = coverY + S * 0.905f
+        } else {
+            R = min(Wf * 0.47f, vh / 2f)
+            visH = R * 2f
+            vtop = top + (vh - visH) * 0.35f
+            cy = vtop + R
+        }
+        val visBottom = vtop + visH
+
         if (!noDisc) {
             val gs = R * 0.07f
             val gp = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -423,13 +460,11 @@ object Render {
         if (withCover) drawCover(c, bmp, coverX, coverY, S, Color.argb(82, 0, 0, 0), Wf * 0.05f, 0f, Wf * 0.012f)
 
         // text (centred), then equalizer
-        val maxW = Wf * 0.84f
-        val discBottom = cy + R
-        var y = discBottom + Wf * 0.07f
+        var y = visBottom + gapV
         y = fitBlock(c, txt.title, 700, Wf * 0.07f, col(0.88f, ink), Paint.Align.CENTER, Wf / 2f, y, maxW, Wf * 0.17f)
         y = fitBlock(c, txt.artist, 600, Wf * 0.042f, col(0.88f, ink), Paint.Align.CENTER, Wf / 2f, y + Wf * 0.02f, maxW, Wf * 0.1f)
         if (hasLy) {
-            val ly = y + Wf * 0.045f
+            val ly = y + lyGap
             val lyEnd = Hf - Wf * 0.165f
             drawLyrics(c, txt.lyrics, Wf / 2f, ly, maxW, lyEnd - ly, Paint.Align.CENTER, Wf * 0.04f, col(0.82f, ink))
         }
