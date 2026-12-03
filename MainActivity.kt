@@ -5,7 +5,11 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.content.ClipboardManager
 import android.graphics.Outline
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -81,17 +85,20 @@ class MainActivity : Activity() {
 
     // views
     private lateinit var urlEt: EditText
-    private lateinit var goBtn: Button
+    private lateinit var pasteBtn: Button
+    private lateinit var tabFrame: FrameLayout
+    private val pages = ArrayList<View>()
+    private val tabTv = ArrayList<TextView>()
+    private val tiles = LinkedHashMap<String, StyleIcon>()
+    private val tileLbl = LinkedHashMap<String, TextView>()
+    private var lastClip = ""
+    private val linkRe = Regex("https?://open\\.spotify\\.com/(intl-[a-z-]+/)?(track|album)/[A-Za-z0-9]{22}")
     private lateinit var statusTv: TextView
     private lateinit var emptyTv: TextView
     private lateinit var previewBox: FrameLayout
     private lateinit var preview: ImageView
     private lateinit var chip: TextView
     private lateinit var blocker: View
-    private lateinit var thumb: ImageView
-    private lateinit var tname: TextView
-    private lateinit var meta: TextView
-    private val modeBtns = LinkedHashMap<String, Button>()
     private lateinit var bgRow: LinearLayout
     private val swatches = LinkedHashMap<String, View>()
     private lateinit var tTitle: EditText
@@ -112,7 +119,6 @@ class MainActivity : Activity() {
     private lateinit var pngBtn: Button
     private lateinit var coverBtn: Button
     private lateinit var shareBtn: Button
-    private lateinit var result: TextView
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).roundToInt()
     private fun weight(w: Int): Typeface = Typeface.create(Typeface.SANS_SERIF, w, false)
@@ -216,165 +222,143 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         val prefs = getSharedPreferences("vynl", Context.MODE_PRIVATE)
         mode = prefs.getString("mode", "sleeve") ?: "sleeve"
         bgKind = prefs.getString("bg", "duo") ?: "duo"
 
-        val scroll = ScrollView(this)
-        scroll.setBackgroundColor(cBg)
-        scroll.isFillViewport = true
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        root.setPadding(dp(20), dp(28), dp(20), dp(48))
-        scroll.addView(root, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.setBackgroundColor(cBg)
+        root.fitsSystemWindows = true
+        root.setPadding(dp(12), dp(6), dp(12), dp(8))
 
-        // header
-        val h1 = TextView(this)
-        h1.text = "Vynl"
-        h1.textSize = 30f
-        h1.typeface = weight(800)
-        h1.letterSpacing = 0.02f
-        h1.gravity = Gravity.CENTER
-        h1.setTextColor(cTxt)
-        root.addView(h1, lp(-1, -2))
-
-        // url bar
+        // header: title + link field + paste
         val bar = LinearLayout(this)
         bar.orientation = LinearLayout.HORIZONTAL
         bar.gravity = Gravity.CENTER_VERTICAL
-        bar.background = shape(cPanel, 16, 1, cLine)
-        bar.setPadding(dp(8), dp(8), dp(8), dp(8))
+        val h1 = TextView(this)
+        h1.text = "Vynl"
+        h1.textSize = 22f
+        h1.typeface = weight(800)
+        h1.setTextColor(cTxt)
+        bar.addView(h1, LinearLayout.LayoutParams(-2, -2))
         urlEt = EditText(this)
-        urlEt.hint = "Paste a Spotify track or album link …"
+        urlEt.hint = "Paste Spotify link"
         urlEt.setHintTextColor(cMut)
         urlEt.setTextColor(cTxt)
-        urlEt.textSize = 16f
+        urlEt.textSize = 13f
         urlEt.isSingleLine = true
-        urlEt.background = null
+        urlEt.background = shape(cPanel, 12, 1, cLine)
         urlEt.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
         urlEt.imeOptions = EditorInfo.IME_ACTION_GO
-        urlEt.setPadding(dp(12), dp(10), dp(12), dp(10))
-        goBtn = button("Get cover", true)
-        bar.addView(urlEt, LinearLayout.LayoutParams(0, -2, 1f))
-        bar.addView(goBtn, LinearLayout.LayoutParams(-2, -2))
-        root.addView(bar, lp(-1, -2, 22))
+        urlEt.setPadding(dp(12), dp(8), dp(12), dp(8))
+        val ulp = LinearLayout.LayoutParams(0, dp(40), 1f)
+        ulp.leftMargin = dp(12)
+        bar.addView(urlEt, ulp)
+        pasteBtn = button("Paste", false, true)
+        val plp = LinearLayout.LayoutParams(-2, dp(40))
+        plp.leftMargin = dp(8)
+        bar.addView(pasteBtn, plp)
+        root.addView(bar, lp(-1, -2))
 
         statusTv = TextView(this)
-        statusTv.textSize = 13f
+        statusTv.textSize = 12f
         statusTv.setTextColor(cMut)
-        statusTv.minHeight = dp(22)
+        statusTv.minHeight = dp(18)
+        statusTv.maxLines = 2
         statusTv.setPadding(dp(4), 0, dp(4), 0)
-        root.addView(statusTv, lp(-1, -2, 10))
+        root.addView(statusTv, lp(-1, -2, 4))
 
-        // stage
-        val stage = panel()
-        stage.minimumHeight = dp(380)
-        stage.gravity = Gravity.CENTER
+        // preview (always visible)
+        val stage = FrameLayout(this)
+        stage.background = shape(cPanel, 18, 1, cLine)
         emptyTv = TextView(this)
-        emptyTv.text = "Paste a link\nFull-quality cover, vinyl or card\nis generated as soon as you paste."
+        emptyTv.text = "Copy a Spotify link,\nthen open Vynl — the cover\nis made automatically."
         emptyTv.setTextColor(cMut)
-        emptyTv.textSize = 15f
+        emptyTv.textSize = 14f
         emptyTv.gravity = Gravity.CENTER
         emptyTv.setLineSpacing(0f, 1.3f)
-        stage.addView(emptyTv, lp(-2, -2))
+        stage.addView(emptyTv, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         previewBox = FrameLayout(this)
-        previewBox.background = shape(Color.parseColor("#151517"), 12)
-        previewBox.setPadding(dp(14), dp(14), dp(14), dp(14))
         previewBox.visibility = View.GONE
         preview = ImageView(this)
-        preview.adjustViewBounds = true
         preview.scaleType = ImageView.ScaleType.FIT_CENTER
-        previewBox.addView(preview, FrameLayout.LayoutParams(-1, -2))
+        preview.setPadding(dp(10), dp(10), dp(10), dp(10))
+        previewBox.addView(preview, FrameLayout.LayoutParams(-1, -1))
         chip = TextView(this)
-        chip.textSize = 12f
+        chip.textSize = 11f
         chip.setTextColor(cMut)
         chip.background = shape(Color.parseColor("#8C000000"), 99)
-        chip.setPadding(dp(9), dp(4), dp(9), dp(4))
+        chip.setPadding(dp(8), dp(3), dp(8), dp(3))
         val chipLp = FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.BOTTOM)
-        chipLp.setMargins(0, 0, dp(2), dp(2))
+        chipLp.setMargins(0, 0, dp(8), dp(8))
         previewBox.addView(chip, chipLp)
-        stage.addView(previewBox, lp(-1, -2))
-        root.addView(stage, lp(-1, -2, 18))
+        stage.addView(previewBox, FrameLayout.LayoutParams(-1, -1))
+        val ph = (resources.displayMetrics.heightPixels * 0.34f).roundToInt()
+        root.addView(stage, lp(-1, ph, 6))
 
-        // side panel (blocked until a cover is loaded)
-        val sideWrap = FrameLayout(this)
-        val side = panel()
-        side.alpha = 0.5f
-        blocker = View(this)
-        blocker.isClickable = true
-        sideWrap.addView(side, FrameLayout.LayoutParams(-1, -2))
-        sideWrap.addView(blocker, FrameLayout.LayoutParams(-1, -1))
-        root.addView(sideWrap, lp(-1, -2, 18))
-        sideAlphaTarget = side
-
-        // thumb row
-        val tr = LinearLayout(this)
-        tr.orientation = LinearLayout.HORIZONTAL
-        tr.gravity = Gravity.CENTER_VERTICAL
-        thumb = ImageView(this)
-        thumb.scaleType = ImageView.ScaleType.CENTER_CROP
-        thumb.setBackgroundColor(cBg)
-        thumb.outlineProvider = object : ViewOutlineProvider() {
-            override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(8).toFloat()) }
+        // tab bar
+        val tabs = LinearLayout(this)
+        tabs.orientation = LinearLayout.HORIZONTAL
+        tabs.background = shape(cPanel, 14, 1, cLine)
+        tabs.setPadding(dp(4), dp(4), dp(4), dp(4))
+        val names = listOf("Style", "Text", "Lyrics", "More")
+        names.forEachIndexed { i, n ->
+            val t = TextView(this)
+            t.text = n
+            t.textSize = 13f
+            t.typeface = weight(600)
+            t.gravity = Gravity.CENTER
+            t.setPadding(0, dp(10), 0, dp(10))
+            t.setOnClickListener { selectTab(i) }
+            tabTv.add(t)
+            tabs.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        thumb.clipToOutline = true
-        tr.addView(thumb, LinearLayout.LayoutParams(dp(56), dp(56)))
-        val tcol = LinearLayout(this)
-        tcol.orientation = LinearLayout.VERTICAL
-        tname = TextView(this)
-        tname.text = "–"
-        tname.textSize = 14f
-        tname.typeface = weight(700)
-        tname.setTextColor(cTxt)
-        tname.isSingleLine = true
-        tname.ellipsize = TextUtils.TruncateAt.END
-        meta = TextView(this)
-        meta.textSize = 13f
-        meta.setTextColor(cMut)
-        tcol.addView(tname, lp(-1, -2))
-        tcol.addView(meta, lp(-1, -2))
-        val tcolLp = LinearLayout.LayoutParams(0, -2, 1f)
-        tcolLp.leftMargin = dp(12)
-        tr.addView(tcol, tcolLp)
-        side.addView(tr, lp(-1, -2))
+        root.addView(tabs, lp(-1, -2, 10))
 
-        // style
-        side.addView(h2("Style"), lp(-1, -2, 16).also { it.bottomMargin = dp(10) })
-        val seg = LinearLayout(this)
-        seg.orientation = LinearLayout.VERTICAL
-        seg.background = shape(cBg, 14, 1, cLine)
-        seg.setPadding(dp(4), dp(4), dp(4), dp(4))
-        val modes = listOf(
-            "sleeve" to "Vinyl +\nsleeve", "disc" to "Vinyl\nonly", "card" to "Card",
-            "story" to "Story 9:16\n+ cover", "storydisc" to "Story 9:16\nvinyl only"
+        // pages
+        tabFrame = FrameLayout(this)
+        val pageStyle = ScrollView(this)
+        val pageText = ScrollView(this)
+        val pageLyr = LinearLayout(this)
+        val pageMore = ScrollView(this)
+        pageLyr.orientation = LinearLayout.VERTICAL
+        pageLyr.setPadding(dp(4), dp(10), dp(4), 0)
+        pages.add(pageStyle); pages.add(pageText); pages.add(pageLyr); pages.add(pageMore)
+        for (p in pages) tabFrame.addView(p, FrameLayout.LayoutParams(-1, -1))
+
+        // --- style page
+        val sInner = LinearLayout(this)
+        sInner.orientation = LinearLayout.VERTICAL
+        sInner.setPadding(dp(4), dp(12), dp(4), dp(8))
+        val modeList = listOf(
+            "sleeve" to "Vinyl + sleeve", "disc" to "Vinyl only", "card" to "Card",
+            "storycover" to "Story cover", "story" to "Full story", "storydisc" to "Story vinyl"
         )
-        var row: LinearLayout? = null
-        modes.forEachIndexed { i, (key, label) ->
-            if (i == 0 || i == 3) {
-                row = LinearLayout(this)
-                row!!.orientation = LinearLayout.HORIZONTAL
-                seg.addView(row, lp(-1, -2, if (i == 0) 0 else 4))
+        var trow: LinearLayout? = null
+        modeList.forEachIndexed { i, (key, label) ->
+            if (i % 3 == 0) {
+                trow = LinearLayout(this)
+                trow!!.orientation = LinearLayout.HORIZONTAL
+                sInner.addView(trow, lp(-1, -2, if (i == 0) 0 else 10))
             }
-            val b = Button(this)
-            b.text = label
-            b.isAllCaps = false
-            b.stateListAnimator = null
-            b.textSize = 12f
-            b.typeface = weight(600)
-            b.minHeight = dp(56)
-            b.minimumHeight = dp(56)
-            b.minWidth = 0
-            b.minimumWidth = 0
-            b.setPadding(dp(4), dp(10), dp(4), dp(10))
-            b.setOnClickListener { setMode(key) }
-            modeBtns[key] = b
-            val blp = LinearLayout.LayoutParams(0, -2, 1f)
-            if (i != 0 && i != 3) blp.leftMargin = dp(4)
-            row!!.addView(b, blp)
+            val cell = LinearLayout(this)
+            cell.orientation = LinearLayout.VERTICAL
+            val ic = StyleIcon(this, key)
+            val lb = TextView(this)
+            lb.text = label
+            lb.textSize = 12f
+            lb.typeface = weight(600)
+            lb.gravity = Gravity.CENTER
+            cell.addView(ic, LinearLayout.LayoutParams(-1, dp(78)))
+            cell.addView(lb, lp(-1, -2, 6))
+            cell.setOnClickListener { setMode(key) }
+            tiles[key] = ic; tileLbl[key] = lb
+            val clp = LinearLayout.LayoutParams(0, -2, 1f)
+            if (i % 3 != 0) clp.leftMargin = dp(10)
+            trow!!.addView(cell, clp)
         }
-        side.addView(seg, lp(-1, -2))
-
-        // background swatches
         bgRow = LinearLayout(this)
         bgRow.orientation = LinearLayout.HORIZONTAL
         bgRow.gravity = Gravity.CENTER_VERTICAL
@@ -387,36 +371,44 @@ class MainActivity : Activity() {
             val v = View(this)
             v.setOnClickListener { bgKind = k; prefs.edit().putString("bg", k).apply(); updateSwatches(); redraw() }
             swatches[k] = v
-            val slp = LinearLayout.LayoutParams(dp(36), dp(36))
+            val slp = LinearLayout.LayoutParams(dp(38), dp(38))
             slp.leftMargin = dp(10)
             bgRow.addView(v, slp)
         }
-        side.addView(bgRow, lp(-1, -2, 12))
+        sInner.addView(bgRow, lp(-1, -2, 18))
+        pageStyle.addView(sInner, ViewGroup.LayoutParams(-1, -2))
 
-        // text
-        side.addView(h2("Text"), lp(-1, -2, 16).also { it.bottomMargin = dp(10) })
+        // --- text page
+        val tInner = LinearLayout(this)
+        tInner.orientation = LinearLayout.VERTICAL
+        tInner.setPadding(dp(4), dp(12), dp(4), dp(8))
         tTitle = field("Song title")
         cTitle = sw()
-        side.addView(rowOf(tTitle, cTitle), lp(-1, -2))
+        tInner.addView(rowOf(tTitle, cTitle), lp(-1, -2))
         tArtist = field("Artist")
         cArtist = sw()
-        side.addView(rowOf(tArtist, cArtist), lp(-1, -2, 8))
+        tInner.addView(rowOf(tArtist, cArtist), lp(-1, -2, 8))
         artistHint = TextView(this)
         artistHint.textSize = 12f
         artistHint.setTextColor(cErr)
         artistHint.visibility = View.GONE
-        side.addView(artistHint, lp(-1, -2, 6))
+        tInner.addView(artistHint, lp(-1, -2, 6))
+        pageText.addView(tInner, ViewGroup.LayoutParams(-1, -2))
 
-        // lyrics
+        // --- lyrics page (list fills all free space)
         lyrHead = LinearLayout(this)
         lyrHead.orientation = LinearLayout.HORIZONTAL
         lyrHead.gravity = Gravity.CENTER_VERTICAL
-        val lh = h2("Lyrics")
+        val lh = TextView(this)
+        lh.text = "Show lyrics"
+        lh.textSize = 15f
+        lh.typeface = weight(600)
+        lh.setTextColor(cTxt)
         cLyr = sw()
         cLyr.isChecked = false
         lyrHead.addView(lh, LinearLayout.LayoutParams(0, -2, 1f))
         lyrHead.addView(cLyr, LinearLayout.LayoutParams(-2, -2))
-        side.addView(lyrHead, lp(-1, -2, 16))
+        pageLyr.addView(lyrHead, lp(-1, -2))
         val msgRow = LinearLayout(this)
         msgRow.orientation = LinearLayout.HORIZONTAL
         msgRow.gravity = Gravity.CENTER_VERTICAL
@@ -427,7 +419,7 @@ class MainActivity : Activity() {
         lyrRetry.visibility = View.GONE
         msgRow.addView(lyrMsg, LinearLayout.LayoutParams(0, -2, 1f))
         msgRow.addView(lyrRetry, LinearLayout.LayoutParams(-2, -2))
-        side.addView(msgRow, lp(-1, -2, 8))
+        pageLyr.addView(msgRow, lp(-1, -2, 8))
         lyrBox = LinearLayout(this)
         lyrBox.orientation = LinearLayout.VERTICAL
         lyrBox.visibility = View.GONE
@@ -438,12 +430,12 @@ class MainActivity : Activity() {
                 return super.dispatchTouchEvent(ev)
             }
         }
-        lsv.background = shape(cBg, 12, 1, cLine)
+        lsv.background = shape(cPanel, 14, 1, cLine)
         lsv.setPadding(dp(6), dp(6), dp(6), dp(6))
         lyrList = LinearLayout(this)
         lyrList.orientation = LinearLayout.VERTICAL
         lsv.addView(lyrList, ViewGroup.LayoutParams(-1, -2))
-        lyrBox.addView(lsv, lp(-1, dp(230)))
+        lyrBox.addView(lsv, LinearLayout.LayoutParams(-1, 0, 1f))
         val lbar = LinearLayout(this)
         lbar.orientation = LinearLayout.HORIZONTAL
         lbar.gravity = Gravity.CENTER_VERTICAL
@@ -453,11 +445,14 @@ class MainActivity : Activity() {
         val clr = button("Clear", false, true)
         lbar.addView(lyrCnt, LinearLayout.LayoutParams(0, -2, 1f))
         lbar.addView(clr, LinearLayout.LayoutParams(-2, -2))
-        lyrBox.addView(lbar, lp(-1, -2, 8))
-        side.addView(lyrBox, lp(-1, -2, 10))
+        lyrBox.addView(lbar, lp(-1, -2, 6))
+        pageLyr.addView(lyrBox, LinearLayout.LayoutParams(-1, 0, 1f).also { it.topMargin = dp(10) })
 
-        // rotation
-        side.addView(h2("Record rotation"), lp(-1, -2, 16).also { it.bottomMargin = dp(10) })
+        // --- more page
+        val mInner = LinearLayout(this)
+        mInner.orientation = LinearLayout.VERTICAL
+        mInner.setPadding(dp(4), dp(12), dp(4), dp(8))
+        mInner.addView(h2("Record rotation"), lp(-1, -2).also { it.bottomMargin = dp(8) })
         val rr = LinearLayout(this)
         rr.orientation = LinearLayout.HORIZONTAL
         rr.gravity = Gravity.CENTER_VERTICAL
@@ -473,7 +468,7 @@ class MainActivity : Activity() {
         rotTv.gravity = Gravity.END
         rr.addView(rotSeek, LinearLayout.LayoutParams(0, -2, 1f))
         rr.addView(rotTv, LinearLayout.LayoutParams(dp(44), -2))
-        side.addView(rr, lp(-1, -2))
+        mInner.addView(rr, lp(-1, -2))
         val rb = LinearLayout(this)
         rb.orientation = LinearLayout.HORIZONTAL
         for ((i, d) in listOf(0, 90, 180, 270).withIndex()) {
@@ -483,36 +478,67 @@ class MainActivity : Activity() {
             if (i > 0) blp.leftMargin = dp(6)
             rb.addView(b, blp)
         }
-        side.addView(rb, lp(-1, -2, 10))
-
-        // actions
+        mInner.addView(rb, lp(-1, -2, 10))
         eqBtn = button("🎚 New equalizer")
-        side.addView(eqBtn, lp(-1, -2, 16))
-        pngBtn = button("Download PNG", true)
-        side.addView(pngBtn, lp(-1, -2, 8))
-        val two = LinearLayout(this)
-        two.orientation = LinearLayout.HORIZONTAL
+        mInner.addView(eqBtn, lp(-1, -2, 16))
         coverBtn = button("Download cover")
-        shareBtn = button("Share")
-        two.addView(coverBtn, LinearLayout.LayoutParams(0, -2, 1f))
-        val shLp = LinearLayout.LayoutParams(0, -2, 1f)
-        shLp.leftMargin = dp(8)
-        two.addView(shareBtn, shLp)
-        side.addView(two, lp(-1, -2, 8))
-        result = TextView(this)
-        result.textSize = 12f
-        result.setTextColor(cMut)
-        result.setTextIsSelectable(true)
-        result.visibility = View.GONE
-        side.addView(result, lp(-1, -2, 8))
+        mInner.addView(coverBtn, lp(-1, -2, 10))
+        pageMore.addView(mInner, ViewGroup.LayoutParams(-1, -2))
 
-        setContentView(scroll)
+        val tabWrap = FrameLayout(this)
+        tabWrap.addView(tabFrame, FrameLayout.LayoutParams(-1, -1))
+        blocker = View(this)
+        blocker.isClickable = true
+        tabWrap.addView(blocker, FrameLayout.LayoutParams(-1, -1))
+        tabFrame.alpha = 0.5f
+        sideAlphaTarget = tabFrame
+        root.addView(tabWrap, lp(-1, 0, 0, 1f))
+
+        // bottom bar
+        val bottom = LinearLayout(this)
+        bottom.orientation = LinearLayout.HORIZONTAL
+        pngBtn = button("Download PNG", true)
+        shareBtn = button("⇪  Share")
+        pngBtn.isEnabled = false; shareBtn.isEnabled = false
+        pngBtn.alpha = 0.5f; shareBtn.alpha = 0.5f
+        bottom.addView(pngBtn, LinearLayout.LayoutParams(0, -2, 1f))
+        val sblp = LinearLayout.LayoutParams(dp(124), -2)
+        sblp.leftMargin = dp(8)
+        bottom.addView(shareBtn, sblp)
+        root.addView(bottom, lp(-1, -2, 8))
+
+        setContentView(root)
         wire(prefs, clr)
+        selectTab(0)
         setMode(mode)
         updateSwatches()
         updateLyrUi()
         lyrSet("idle", "")
     }
+
+    private fun selectTab(i: Int) {
+        pages.forEachIndexed { k, p -> p.visibility = if (k == i) View.VISIBLE else View.GONE }
+        tabTv.forEachIndexed { k, t ->
+            t.background = if (k == i) shape(cPanel2, 10) else null
+            t.setTextColor(if (k == i) cTxt else cMut)
+        }
+        if (i != 1) hideKeyboard()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus || !::urlEt.isInitialized) return
+        val t = clipText()
+        val m = linkRe.find(t)?.value ?: return
+        if (m == lastClip) return
+        lastClip = m
+        if (m != loadedUrl) urlEt.setText(m)
+    }
+
+    private fun clipText(): String = try {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString() ?: ""
+    } catch (e: Throwable) { "" }
 
     private var sideAlphaTarget: View? = null
 
@@ -528,15 +554,20 @@ class MainActivity : Activity() {
     }
 
     private fun wire(prefs: android.content.SharedPreferences, clr: Button) {
-        val linkRe = Regex("https?://open\\.spotify\\.com/(intl-[a-z-]+/)?(track|album)/[A-Za-z0-9]{22}")
-        goBtn.setOnClickListener {
-            val u = urlEt.text.toString().trim()
-            hideKeyboard()
-            if (!Regex("spotify\\.com|spotify\\.link").containsMatchIn(u)) { status("Paste a valid Spotify link.", true); return@setOnClickListener }
-            load(u)
+        pasteBtn.setOnClickListener {
+            val t = clipText()
+            val m = linkRe.find(t)?.value
+            if (m == null) { status("No Spotify link in the clipboard.", true); return@setOnClickListener }
+            lastClip = m
+            if (m != loadedUrl) urlEt.setText(m) else status("Already loaded.")
         }
         urlEt.setOnEditorActionListener { _, id, _ ->
-            if (id == EditorInfo.IME_ACTION_GO) { goBtn.performClick(); true } else false
+            if (id == EditorInfo.IME_ACTION_GO) {
+                val u = urlEt.text.toString().trim()
+                hideKeyboard()
+                if (!Regex("spotify\\.com|spotify\\.link").containsMatchIn(u)) status("Paste a valid Spotify link.", true) else load(u)
+                true
+            } else false
         }
         urlEt.onChange {
             val u = urlEt.text.toString().trim()
@@ -583,23 +614,22 @@ class MainActivity : Activity() {
     }
 
     private fun note(msg: String, err: Boolean = false) {
-        val t = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
-        result.text = "$t · $msg"
-        result.setTextColor(if (err) Color.parseColor("#FFB4B6") else cMut)
-        result.visibility = View.VISIBLE
+        status(msg, err)
         Toast.makeText(this, msg, if (err) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
     }
+
+    private fun isDesigned(m: String) = m == "card" || m == "story" || m == "storydisc" || m == "storycover"
 
     private fun setMode(m: String) {
         mode = m
         getSharedPreferences("vynl", Context.MODE_PRIVATE).edit().putString("mode", m).apply()
-        for ((k, b) in modeBtns) {
+        for ((k, ic) in tiles) {
             val on = k == m
-            b.background = if (on) pressable(cPanel2, 10, 1, cLine) else pressable(Color.TRANSPARENT, 10)
-            b.setTextColor(if (on) cTxt else cMut)
+            ic.on = on
+            tileLbl[k]?.setTextColor(if (on) cTxt else cMut)
         }
-        val designed = m == "card" || m == "story" || m == "storydisc"
-        eqBtn.visibility = if (designed) View.VISIBLE else View.GONE
+        val designed = isDesigned(m)
+        eqBtn.visibility = if (designed && m != "storycover") View.VISIBLE else View.GONE
         bgRow.visibility = if (designed) View.VISIBLE else View.GONE
         updateLyrUi()
         redraw()
@@ -662,7 +692,6 @@ class MainActivity : Activity() {
         val my = ++token
         loadedUrl = url
         status("Fetching info …")
-        goBtn.isEnabled = false
         artistHint.visibility = View.GONE
         lyr = emptyList(); sel.clear(); lyrList.removeAllViews()
         lyrSet("load", "Looking for lyrics …")
@@ -688,16 +717,14 @@ class MainActivity : Activity() {
                 ui.post {
                     if (my != token) return@post
                     full = bm; prev = pv; coverBytes = bytes
-                    thumb.setImageBitmap(pv)
-                    tname.text = info.title
-                    meta.text = "${bm.width} × ${bm.height} px"
                     ready = true
                     blocker.visibility = View.GONE
                     sideAlphaTarget?.alpha = 1f
                     emptyTv.visibility = View.GONE
                     previewBox.visibility = View.VISIBLE
                     status("Ready · ${bm.width} × ${bm.height} px")
-                    goBtn.isEnabled = true
+                    pngBtn.isEnabled = true; shareBtn.isEnabled = true
+                    pngBtn.alpha = 1f; shareBtn.alpha = 1f
                     updateSwatches()
                     redraw()
                     startLyrics(my)
@@ -706,7 +733,6 @@ class MainActivity : Activity() {
                 ui.post {
                     if (my == token) {
                         status(e.message ?: "Loading failed.", true)
-                        goBtn.isEnabled = true
                         lyrSet("idle", "")
                     }
                 }
@@ -812,7 +838,7 @@ class MainActivity : Activity() {
     private fun updateLyrUi() {
         val on = cLyr.isChecked
         lyrBox.visibility = if (on && lyr.isNotEmpty()) View.VISIBLE else View.GONE
-        val designed = mode == "card" || mode == "story" || mode == "storydisc"
+        val designed = isDesigned(mode)
         lyrCnt.text = if (sel.isEmpty()) "Tap lines to add them to the picture"
         else "${sel.size} selected" + (if (designed) "" else " · shown on Card and Story styles")
     }
@@ -823,7 +849,7 @@ class MainActivity : Activity() {
     private fun pngName(): String {
         val slug = when (mode) {
             "sleeve" -> "vinyl-sleeve"; "disc" -> "vinyl"; "card" -> "card"
-            "story" -> "story"; else -> "story-vinyl"
+            "story" -> "full-story"; "storycover" -> "story-cover"; else -> "story-vinyl"
         }
         return safe(title) + "-" + slug + ".png"
     }
@@ -895,6 +921,76 @@ class MainActivity : Activity() {
                 }
             } catch (e: Throwable) {
                 ui.post { note("Share failed: " + e.javaClass.simpleName + ": " + e.message, true); busy(shareBtn, false, old) }
+            }
+        }
+    }
+}
+
+
+class StyleIcon(ctx: Context, private val kind: String) : View(ctx) {
+    var on = false
+        set(v) { field = v; invalidate() }
+    private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val st = Paint(Paint.ANTI_ALIAS_FLAG).also { it.style = Paint.Style.STROKE }
+    private val fl = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat(); val d = resources.displayMetrics.density
+        val r = 16 * d
+        bg.color = 0xFF1B1B1E.toInt()
+        c.drawRoundRect(RectF(0f, 0f, w, h), r, r, bg)
+        st.strokeWidth = 2 * d
+        st.color = if (on) 0xFF8B5CF6.toInt() else 0xFF27272B.toInt()
+        c.drawRoundRect(RectF(d, d, w - d, h - d), r, r, st)
+        val cx = w / 2; val cy = h / 2; val u = h * 0.3f
+        val f = 0xFFCFCFD8.toInt(); val g = 0xFF6B6B78.toInt(); val dk = 0xFF111111.toInt(); val cd = 0xFF2A2A33.toInt()
+        st.strokeWidth = 1.6f * d
+        fun circ(x: Float, y: Float, rad: Float, fill: Int) {
+            fl.color = fill; c.drawCircle(x, y, rad, fl); st.color = f; c.drawCircle(x, y, rad, st)
+        }
+        fun box(l: Float, t: Float, rt: Float, b: Float, fill: Int, rad: Float) {
+            fl.color = fill; c.drawRoundRect(RectF(l, t, rt, b), rad, rad, fl)
+            st.color = f; c.drawRoundRect(RectF(l, t, rt, b), rad, rad, st)
+        }
+        fun bar(l: Float, t: Float, rt: Float, b: Float, fill: Int) {
+            fl.color = fill; c.drawRoundRect(RectF(l, t, rt, b), 2 * d, 2 * d, fl)
+        }
+        fun hole(x: Float, y: Float) { fl.color = f; c.drawCircle(x, y, 0.13f * u, fl) }
+        when (kind) {
+            "sleeve" -> {
+                circ(cx - 0.5f * u, cy, 0.95f * u, dk); hole(cx - 0.5f * u, cy)
+                box(cx - 0.3f * u, cy - 0.95f * u, cx + 1.6f * u, cy + 0.95f * u, g, 2 * d)
+            }
+            "disc" -> {
+                circ(cx, cy, 1.0f * u, dk)
+                st.color = g; c.drawCircle(cx, cy, 0.55f * u, st)
+                hole(cx, cy)
+            }
+            "card" -> {
+                box(cx - 1.4f * u, cy - 0.85f * u, cx + 1.4f * u, cy + 0.85f * u, cd, 0.3f * u)
+                bar(cx - 1.2f * u, cy - 0.5f * u, cx - 0.4f * u, cy - 0.4f * u, f)
+                bar(cx - 1.2f * u, cy - 0.2f * u, cx - 0.7f * u, cy - 0.12f * u, g)
+                circ(cx + 0.1f * u, cy, 0.6f * u, dk)
+                box(cx + 0.4f * u, cy - 0.6f * u, cx + 1.3f * u, cy + 0.6f * u, g, 1 * d)
+            }
+            "storycover" -> {
+                box(cx - 0.65f * u, cy - 1.15f * u, cx + 0.65f * u, cy + 1.15f * u, cd, 0.3f * u)
+                box(cx - 0.45f * u, cy - 0.85f * u, cx + 0.45f * u, cy + 0.05f * u, g, 1 * d)
+                bar(cx - 0.4f * u, cy + 0.4f * u, cx + 0.4f * u, cy + 0.5f * u, f)
+                bar(cx - 0.25f * u, cy + 0.7f * u, cx + 0.25f * u, cy + 0.78f * u, g)
+            }
+            "story" -> {
+                box(cx - 0.65f * u, cy - 1.15f * u, cx + 0.65f * u, cy + 1.15f * u, cd, 0.3f * u)
+                circ(cx, cy - 0.35f * u, 0.5f * u, dk)
+                box(cx - 0.45f * u, cy - 0.9f * u, cx + 0.45f * u, cy - 0.05f * u, g, 1 * d)
+                bar(cx - 0.4f * u, cy + 0.55f * u, cx + 0.4f * u, cy + 0.65f * u, f)
+                bar(cx - 0.25f * u, cy + 0.8f * u, cx + 0.25f * u, cy + 0.88f * u, g)
+            }
+            else -> {
+                box(cx - 0.65f * u, cy - 1.15f * u, cx + 0.65f * u, cy + 1.15f * u, cd, 0.3f * u)
+                circ(cx, cy - 0.4f * u, 0.55f * u, dk); hole(cx, cy - 0.4f * u)
+                bar(cx - 0.4f * u, cy + 0.55f * u, cx + 0.4f * u, cy + 0.65f * u, f)
+                bar(cx - 0.25f * u, cy + 0.8f * u, cx + 0.25f * u, cy + 0.88f * u, g)
             }
         }
     }

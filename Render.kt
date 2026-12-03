@@ -36,7 +36,7 @@ object Render {
     private val WHITE = intArrayOf(255, 255, 255)
 
     fun sizeFor(mode: String, w: Int): Pair<Int, Int> {
-        if (mode == "story" || mode == "storydisc") {
+        if (mode == "story" || mode == "storydisc" || mode == "storycover") {
             val W = min(max(w / 0.8f, 1080f), 2160f).roundToInt()
             return Pair(W, (W * 16f / 9f).roundToInt())
         }
@@ -52,6 +52,7 @@ object Render {
     fun render(bmp: Bitmap, o: Opts): Bitmap = when (o.mode) {
         "card" -> drawCard(bmp, o)
         "story" -> drawStory(bmp, o, true)
+        "storycover" -> drawStory(bmp, o, true, true)
         "storydisc" -> drawStory(bmp, o, false)
         else -> drawVinyl(bmp, o)
     }
@@ -362,7 +363,7 @@ object Render {
     }
 
     /* ---------- story (9:16) ---------- */
-    private fun drawStory(bmp: Bitmap, o: Opts, withCover: Boolean): Bitmap {
+    private fun drawStory(bmp: Bitmap, o: Opts, withCover: Boolean, noDisc: Boolean = false): Bitmap {
         val (W, H) = sizeFor("story", bmp.width)
         val txt = o.txt
         val out = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
@@ -381,7 +382,13 @@ object Render {
         val R: Float
         val cx = Wf / 2f
         val cy: Float
-        if (withCover) {
+        if (noDisc) {
+            S = Wf * (if (hasLy) 0.66f else 0.84f)
+            coverX = (Wf - S) / 2f
+            coverY = Wf * 0.12f
+            R = 0f
+            cy = coverY + S
+        } else if (withCover) {
             S = Wf * (if (hasLy) 0.62f else 0.8f)
             coverX = (Wf - S) / 2f
             coverY = Wf * 0.09f
@@ -393,24 +400,26 @@ object Render {
         }
 
         // grooves continue over the background
-        val gs = R * 0.07f
-        val gp = Paint(Paint.ANTI_ALIAS_FLAG)
-        gp.style = Paint.Style.STROKE
-        gp.strokeWidth = max(1f, R * 0.003f)
-        var gk = 0
-        var rr = R
-        val lim = hypot(Wf, Hf)
-        while (rr < lim) {
-            gp.color = if ((gk + 1) % 2 == 0) Color.argb(15, 255, 255, 255) else Color.argb(23, 0, 0, 0)
-            c.drawCircle(cx, cy, rr, gp)
-            rr += gs
-            gk++
+        if (!noDisc) {
+            val gs = R * 0.07f
+            val gp = Paint(Paint.ANTI_ALIAS_FLAG)
+            gp.style = Paint.Style.STROKE
+            gp.strokeWidth = max(1f, R * 0.003f)
+            var gk = 0
+            var rr = R
+            val lim = hypot(Wf, Hf)
+            while (rr < lim) {
+                gp.color = if ((gk + 1) % 2 == 0) Color.argb(15, 255, 255, 255) else Color.argb(23, 0, 0, 0)
+                c.drawCircle(cx, cy, rr, gp)
+                rr += gs
+                gk++
+            }
+            val sp = Paint(Paint.ANTI_ALIAS_FLAG)
+            sp.color = Color.BLACK
+            sp.setShadowLayer(Wf * 0.03f * 0.9f, 0f, 0f, Color.argb(102, 0, 0, 0))
+            c.drawCircle(cx, cy, R, sp)
+            drawDisc(c, bmp, cx, cy, R, txt, o.rot)
         }
-        val sp = Paint(Paint.ANTI_ALIAS_FLAG)
-        sp.color = Color.BLACK
-        sp.setShadowLayer(Wf * 0.03f * 0.9f, 0f, 0f, Color.argb(102, 0, 0, 0))
-        c.drawCircle(cx, cy, R, sp)
-        drawDisc(c, bmp, cx, cy, R, txt, o.rot)
         if (withCover) drawCover(c, bmp, coverX, coverY, S, Color.argb(82, 0, 0, 0), Wf * 0.05f, 0f, Wf * 0.012f)
 
         // text (centred), then equalizer
