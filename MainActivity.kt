@@ -92,6 +92,7 @@ class MainActivity : Activity() {
     private val tiles = LinkedHashMap<String, StyleIcon>()
     private val tileLbl = LinkedHashMap<String, TextView>()
     private var lastClip = ""
+    private var lastBm: Bitmap? = null
     private val linkRe = Regex("https?://open\\.spotify\\.com/(intl-[a-z-]+/)?(track|album)/[A-Za-z0-9]{22}")
     private lateinit var statusTv: TextView
     private lateinit var emptyTv: TextView
@@ -286,6 +287,7 @@ class MainActivity : Activity() {
         preview.scaleType = ImageView.ScaleType.FIT_CENTER
         preview.setPadding(dp(10), dp(10), dp(10), dp(10))
         previewBox.addView(preview, FrameLayout.LayoutParams(-1, -1))
+        preview.setOnClickListener { showFull() }
         chip = TextView(this)
         chip.textSize = 11f
         chip.setTextColor(cMut)
@@ -516,6 +518,43 @@ class MainActivity : Activity() {
         lyrSet("idle", "")
     }
 
+    private fun showFull() {
+        val bm = lastBm ?: return
+        val dlg = android.app.Dialog(this)
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val outer = FrameLayout(this)
+        outer.fitsSystemWindows = true
+        outer.setPadding(dp(10), dp(10), dp(10), dp(10))
+        val box = FrameLayout(this)
+        box.background = shape(cPanel, 28, 1, cLine)
+        val iv = ImageView(this)
+        iv.setImageBitmap(bm)
+        iv.scaleType = ImageView.ScaleType.FIT_CENTER
+        iv.setPadding(dp(14), dp(14), dp(14), dp(14))
+        box.addView(iv, FrameLayout.LayoutParams(-1, -1))
+        val x = TextView(this)
+        x.text = "✕"
+        x.textSize = 16f
+        x.setTextColor(cTxt)
+        x.gravity = Gravity.CENTER
+        x.background = shape(Color.parseColor("#99000000"), 99)
+        val xl = FrameLayout.LayoutParams(dp(38), dp(38), Gravity.END or Gravity.TOP)
+        xl.setMargins(0, dp(12), dp(12), 0)
+        box.addView(x, xl)
+        box.setOnClickListener { dlg.dismiss() }
+        iv.setOnClickListener { dlg.dismiss() }
+        outer.addView(box, FrameLayout.LayoutParams(-1, -1))
+        outer.setOnClickListener { dlg.dismiss() }
+        dlg.setContentView(outer)
+        dlg.window?.let { w ->
+            w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            w.setDimAmount(0.85f)
+        }
+        dlg.show()
+    }
+
     private fun selectTab(i: Int) {
         pages.forEachIndexed { k, p -> p.visibility = if (k == i) View.VISIBLE else View.GONE }
         tabTv.forEachIndexed { k, t ->
@@ -675,7 +714,7 @@ class MainActivity : Activity() {
         renderEx.execute {
             val bm = try { Render.render(pv, o) } catch (e: Throwable) { null }
             ui.post {
-                if (bm != null) preview.setImageBitmap(bm)
+                if (bm != null) { preview.setImageBitmap(bm); lastBm = bm }
                 val f = full
                 if (f != null) {
                     val (w, h) = Render.sizeFor(mode, f.width)
