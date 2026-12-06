@@ -19,13 +19,13 @@ class OEmbed(val title: String, val author: String, val thumb: String)
 object Net {
     private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
-    fun get(url: String, ms: Int): Resp {
+    fun get(url: String, ms: Int, ua: String = UA): Resp {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.connectTimeout = ms
             c.readTimeout = ms
             c.instanceFollowRedirects = true
-            c.setRequestProperty("User-Agent", UA)
+            c.setRequestProperty("User-Agent", ua)
             c.setRequestProperty("Accept-Language", "en")
             val code = c.responseCode
             val stream = if (code >= 400) c.errorStream else c.inputStream
@@ -156,15 +156,20 @@ object Net {
         return synced.replace(Regex("\\[[^\\]]*\\]\\s*"), "").trim()
     }
 
-    private fun json(url: String): Any? = try {
-        val r = get(url, 9000)
-        if (r.ok) JSONTokener(r.text).nextValue() else null
-    } catch (e: Exception) { null }
+    private const val LUA = "Vynl/1.0 (https://github.com/TPGBlackDeath/vynl)"
+    @Volatile var lyrDiag: String = ""
+
+    private fun json(url: String, diag: MutableList<String>? = null): Any? = try {
+        val r = get(url, 12000, LUA)
+        if (r.ok) JSONTokener(r.text).nextValue() else { diag?.add("HTTP " + r.code); null }
+    } catch (e: Exception) { diag?.add(e.javaClass.simpleName); null }
 
     private fun q(vararg p: Pair<String, String>): String =
         p.filter { it.second.isNotEmpty() }.joinToString("&") { it.first + "=" + enc(it.second) }
 
     fun lyrics(title: String, artistFull: String): String {
+        val dg = ArrayList<String>()
+        lyrDiag = ""
         val artists = (artistFull.split(Regex(",\\s*")) + artistFull).map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(4)
         if (artists.isEmpty()) return ""
         val titles = cands(title)
@@ -180,23 +185,37 @@ object Net {
         }
         // 1) exact lookups
         for (t in titles) for (a in artists) {
-            val h = json("https://lrclib.net/api/get?" + q("track_name" to t, "artist_name" to a)) as? JSONObject
+            val h = json("https://lrclib.net/api/get?" + q("track_name" to t, "artist_name" to a), dg) as? JSONObject
             if (h != null && sameTrack(h)) { val s = lyrText(h); if (s.isNotEmpty()) return s }
         }
         // 2) searches: the result must really be the same song and artist
+        var hits = 0
         for (t in titles) {
-            val urls = listOf(
-                "https://lrclib.net/api/search?" + q("track_name" to t, "artist_name" to artists[0]),
-                "https://lrclib.net/api/search?" + q("q" to (artists[0] + " " + t))
-            )
+            val urls = ArrayList<String>()
+            urls.add("https://lrclib.net/api/search?" + q("track_name" to t, "artist_name" to artists[0]))
+            for (a in artists) urls.add("https://lrclib.net/api/search?" + q("q" to (a + " " + t)))
+            urls.add("https://lrclib.net/api/search?" + q("track_name" to t))
+            urls.add("https://lrclib.net/api/search?" + q("q" to t))
             for (u in urls) {
-                val arr = json(u) as? JSONArray ?: continue
+                val arr = json(u, dg) as? JSONArray ?: continue
+                hits += arr.length()
                 for (i in 0 until arr.length()) {
                     val h = arr.optJSONObject(i) ?: continue
                     if (sameTrack(h) && sameArtist(h)) { val s = lyrText(h); if (s.isNotEmpty()) return s }
                 }
             }
         }
+        // 3) second source: lyrics.ovh (looked up by exact artist + title)
+        for (t in titles) for (a in artists.take(2)) {
+            try {
+                val r = get("https://api.lyrics.ovh/v1/" + enc(a).replace("+", "%20") + "/" + enc(t).replace("+", "%20"), 12000, LUA)
+                if (r.ok) {
+                    val l = JSONObject(r.text).optString("lyrics", "").replace("\r", "").trim()
+                    if (l.length > 40) return l
+                } else dg.add("ovh " + r.code)
+            } catch (e: Exception) { dg.add("ovh " + e.javaClass.simpleName) }
+        }
+        lyrDiag = "searched ${hits} hits" + (if (dg.isEmpty()) "" else "; " + dg.distinct().take(3).joinToString(", "))
         return ""
     }
 }
