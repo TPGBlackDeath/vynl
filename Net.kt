@@ -140,7 +140,7 @@ object Net {
         var s = Normalizer.normalize(t.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
         s = s.replace(Regex("\\(.*?\\)|\\[.*?\\]"), " ")
         s = s.replace(Regex("\\b(feat|ft|featuring)\\b.*$"), " ")
-        return s.replace(Regex("[^a-z0-9]+"), " ").trim()
+        return s.replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
     }
 
     private fun cands(t: String): List<String> =
@@ -190,6 +190,8 @@ object Net {
         }
         // 2) searches: the result must really be the same song and artist
         var hits = 0
+        val loose = ArrayList<JSONObject>()
+        var sample = ""
         for (t in titles) {
             val urls = ArrayList<String>()
             urls.add("https://lrclib.net/api/search?" + q("track_name" to t, "artist_name" to artists[0]))
@@ -202,8 +204,15 @@ object Net {
                 for (i in 0 until arr.length()) {
                     val h = arr.optJSONObject(i) ?: continue
                     if (sameTrack(h) && sameArtist(h)) { val s = lyrText(h); if (s.isNotEmpty()) return s }
+                    if (sample.isEmpty()) sample = h.optString("trackName") + " / " + h.optString("artistName")
+                    if (sameTrack(h)) loose.add(h)
                 }
             }
+        }
+        // 2b) same title, artist spelled differently: accept only an exact title match
+        for (h in loose) {
+            val n = lnorm(h.optString("trackName", ""))
+            if (nT.any { it == n }) { val s = lyrText(h); if (s.isNotEmpty()) return s }
         }
         // 3) second source: lyrics.ovh (looked up by exact artist + title)
         for (t in titles) for (a in artists.take(2)) {
@@ -215,7 +224,7 @@ object Net {
                 } else dg.add("ovh " + r.code)
             } catch (e: Exception) { dg.add("ovh " + e.javaClass.simpleName) }
         }
-        lyrDiag = "searched ${hits} hits" + (if (dg.isEmpty()) "" else "; " + dg.distinct().take(3).joinToString(", "))
+        lyrDiag = "searched ${hits} hits, e.g. ${sample} | ${title} / ${artistFull}" + (if (dg.isEmpty()) "" else "; " + dg.distinct().take(3).joinToString(", "))
         return ""
     }
 }
