@@ -159,6 +159,15 @@ object Net {
     private const val LUA = "Vynl/1.0 (https://github.com/TPGBlackDeath/vynl)"
     @Volatile var lyrDiag: String = ""
 
+    private fun post(url: String, body: String): String {
+        val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 12000; c.readTimeout = 12000
+        c.setRequestProperty("User-Agent", UA); c.setRequestProperty("Referer", "https://music.163.com")
+        c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+        c.outputStream.use { it.write(body.toByteArray()) }
+        return c.inputStream.bufferedReader().use { it.readText() }
+    }
+
     private fun json(url: String, diag: MutableList<String>? = null): Any? = try {
         val r = get(url, 12000, LUA)
         if (r.ok) JSONTokener(r.text).nextValue() else { diag?.add("HTTP " + r.code); null }
@@ -219,6 +228,32 @@ object Net {
                 } else dg.add("ovh " + r.code)
             } catch (e: Exception) { dg.add("ovh " + e.javaClass.simpleName) }
         }
+        // 4) third source: NetEase (public search + lyric endpoints), strict title and artist match
+        try {
+            for (t in titles.take(1)) {
+                val body = "s=" + enc(artists[0] + " " + t) + "&type=1&offset=0&limit=10"
+                val r = post("https://music.163.com/api/search/pc", body)
+                val songs = JSONObject(r).optJSONObject("result")?.optJSONArray("songs")
+                if (songs != null) for (i in 0 until songs.length()) {
+                    val so = songs.optJSONObject(i) ?: continue
+                    val nm = lnorm(so.optString("name", ""))
+                    val ar = so.optJSONArray("artists")
+                    var okA = false
+                    if (ar != null) for (j in 0 until ar.length()) {
+                        val an = lnorm(ar.optJSONObject(j)?.optString("name", "") ?: "")
+                        if (an.isNotEmpty() && nA.any { x -> x.isNotEmpty() && (an.contains(x) || x.contains(an)) }) okA = true
+                    }
+                    if (okA && nT.any { x -> x.isNotEmpty() && (nm == x || nm.startsWith("$x ")) }) {
+                        val lr = get("https://music.163.com/api/song/lyric?id=" + so.optLong("id") + "&lv=1", 12000, LUA)
+                        if (lr.ok) {
+                            val l = JSONObject(lr.text).optJSONObject("lrc")?.optString("lyric", "") ?: ""
+                            val plain = l.replace(Regex("\\[[^\\]]*\\]\\s*"), "").trim()
+                            if (plain.length > 40) return plain
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) { }
         lyrDiag = "searched ${hits} hits, e.g. ${sample} | ${title} / ${artistFull}" + (if (dg.isEmpty()) "" else "; " + dg.distinct().take(3).joinToString(", "))
         return ""
     }

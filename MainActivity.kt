@@ -834,7 +834,7 @@ class MainActivity : Activity() {
                 if (my != token) return@post
                 val lines = text.split(Regex("\r?\n")).map { it.trim() }.filter { it.isNotEmpty() }
                 if (lines.isEmpty()) {
-                    lyrSet("none", "Lyrics not available for this song." + (if (Net.lyrDiag.isEmpty()) "" else " (" + Net.lyrDiag + ")"))
+                    lyrSet("none", "Lyrics not found")
                 } else {
                     lyr = lines
                     buildLyrRows()
