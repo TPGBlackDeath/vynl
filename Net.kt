@@ -209,11 +209,6 @@ object Net {
                 }
             }
         }
-        // 2b) same title, artist spelled differently: accept only an exact title match
-        for (h in loose) {
-            val n = lnorm(h.optString("trackName", ""))
-            if (nT.any { it == n }) { val s = lyrText(h); if (s.isNotEmpty()) return s }
-        }
         // 3) second source: lyrics.ovh (looked up by exact artist + title)
         for (t in titles) for (a in artists.take(2)) {
             try {
