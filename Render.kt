@@ -400,7 +400,7 @@ object Render {
             c.drawRect(tx + i * step, base - h, tx + i * step + bw, base, ep)
         }
 
-        if (o.wm) drawWatermark(c, Wf - Hf * 0.035f, Hf - Hf * 0.04f, Hf * 0.05f, Color.argb(215, 255, 255, 255), Paint.Align.RIGHT, true)
+        if (o.wm) drawWatermark(c, Wf - Hf * 0.04f, Hf * 0.04f + Hf * 0.075f, Hf * 0.075f, Color.argb(215, 255, 255, 255), Paint.Align.RIGHT, true)
         // rounded corners
         c.restoreToCount(layer)
         return out
@@ -428,7 +428,7 @@ object Render {
         val artistH = measureBlock(txt.artist, 600, Wf * 0.042f, maxW, Wf * 0.1f)
         val textFixed = gapV + titleH + (if (txt.artist.isNotEmpty()) Wf * 0.02f + artistH else 0f)
         val bottomLimit = Hf - Wf * 0.16f
-        val top = Wf * 0.07f
+        val top = Wf * 0.12f
         val lyGap = if (hasLy) Wf * 0.045f else 0f
         val availAll = bottomLimit - top - textFixed - lyGap
         var lyH = 0f
@@ -507,7 +507,7 @@ object Render {
             val x0 = (Wf - total) / 2f + i * step
             c.drawRect(x0, base - h, x0 + bw, base, ep)
         }
-        if (o.wm) drawWatermark(c, Wf / 2f, Hf - Wf * 0.035f, Wf * 0.034f, col(0.7f, inkAt(0.95f)), Paint.Align.CENTER, false)
+        if (o.wm) drawWatermark(c, Wf - Wf * 0.05f, Wf * 0.085f, Wf * 0.055f, col(0.78f, inkAt(0.1f)), Paint.Align.RIGHT, false)
         return out
     }
 }

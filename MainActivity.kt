@@ -485,7 +485,7 @@ class MainActivity : Activity() {
         eqBtn = button("🎚 New equalizer")
         mInner.addView(eqBtn, lp(-1, -2, 16))
         wmSw = android.widget.Switch(this)
-        wmSw.text = "Vynl watermark (card and stories)"
+        wmSw.text = "Vynl watermark (card and stories, top right)"
         wmSw.setTextColor(cMut)
         wmSw.textSize = 14f
         wmSw.isChecked = true
