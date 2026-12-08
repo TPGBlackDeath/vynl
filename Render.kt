@@ -20,7 +20,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 class Txt(val title: String, val artist: String, val lyrics: List<String>)
-class Opts(val mode: String, val bg: String, val rot: Float, val eq: List<Float>, val txt: Txt)
+class Opts(val mode: String, val bg: String, val rot: Float, val eq: List<Float>, val txt: Txt, val wm: Boolean = true)
 
 object Render {
     fun randomEq(): List<Float> {
@@ -55,6 +55,29 @@ object Render {
         "storycover" -> drawStory(bmp, o, true, true)
         "storydisc" -> drawStory(bmp, o, false)
         else -> drawVinyl(bmp, o)
+    }
+
+    /* ---------- watermark ---------- */
+    private fun drawWatermark(c: Canvas, x: Float, baseY: Float, size: Float, color: Int, align: Paint.Align, shadow: Boolean) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.typeface = face(700)
+        p.textSize = size
+        p.color = color
+        if (shadow) p.setShadowLayer(size * 0.25f, 0f, size * 0.05f, Color.argb(150, 0, 0, 0))
+        val tw = p.measureText("vynl")
+        val r = size * 0.36f
+        val gap = size * 0.28f
+        val total = r * 2f + gap + tw
+        val x0 = when (align) { Paint.Align.CENTER -> x - total / 2f; Paint.Align.RIGHT -> x - total; else -> x }
+        val cy = baseY - size * 0.33f
+        val ip = Paint(Paint.ANTI_ALIAS_FLAG)
+        ip.color = color
+        ip.style = Paint.Style.STROKE
+        ip.strokeWidth = r * 0.62f
+        if (shadow) ip.setShadowLayer(size * 0.25f, 0f, size * 0.05f, Color.argb(150, 0, 0, 0))
+        c.drawCircle(x0 + r, cy, r * 0.69f, ip)
+        p.textAlign = Paint.Align.LEFT
+        c.drawText("vynl", x0 + r * 2f + gap, baseY, p)
     }
 
     /* ---------- text helpers ---------- */
@@ -377,6 +400,7 @@ object Render {
             c.drawRect(tx + i * step, base - h, tx + i * step + bw, base, ep)
         }
 
+        if (o.wm) drawWatermark(c, Wf - Hf * 0.035f, Hf - Hf * 0.04f, Hf * 0.05f, Color.argb(215, 255, 255, 255), Paint.Align.RIGHT, true)
         // rounded corners
         c.restoreToCount(layer)
         return out
@@ -483,6 +507,7 @@ object Render {
             val x0 = (Wf - total) / 2f + i * step
             c.drawRect(x0, base - h, x0 + bw, base, ep)
         }
+        if (o.wm) drawWatermark(c, Wf / 2f, Hf - Wf * 0.035f, Wf * 0.034f, col(0.7f, inkAt(0.95f)), Paint.Align.CENTER, false)
         return out
     }
 }

@@ -67,6 +67,7 @@ class MainActivity : Activity() {
     private var bgKind = "duo"
     private var rot = 0f
     private var eq: List<Float> = Render.randomEq()
+    private lateinit var wmSw: android.widget.Switch
     private var full: Bitmap? = null
     private var prev: Bitmap? = null
     private var coverBytes: ByteArray? = null
@@ -483,6 +484,13 @@ class MainActivity : Activity() {
         mInner.addView(rb, lp(-1, -2, 10))
         eqBtn = button("🎚 New equalizer")
         mInner.addView(eqBtn, lp(-1, -2, 16))
+        wmSw = android.widget.Switch(this)
+        wmSw.text = "Vynl watermark (card and stories)"
+        wmSw.setTextColor(cMut)
+        wmSw.textSize = 14f
+        wmSw.isChecked = true
+        wmSw.setOnCheckedChangeListener { _, _ -> redraw() }
+        mInner.addView(wmSw, lp(-1, -2, 14))
         coverBtn = button("Download cover")
         mInner.addView(coverBtn, lp(-1, -2, 10))
         pageMore.addView(mInner, ViewGroup.LayoutParams(-1, -2))
@@ -703,7 +711,7 @@ class MainActivity : Activity() {
         val t = if (cTitle.isChecked) tTitle.text.toString().trim() else ""
         val a = if (cArtist.isChecked) tArtist.text.toString().trim() else ""
         val ly = if (cLyr.isChecked) lyr.filterIndexed { i, _ -> sel.contains(i) } else emptyList()
-        return Opts(mode, bgKind, rot, eq, Txt(t, a, ly))
+        return Opts(mode, bgKind, rot, eq, Txt(t, a, ly), wmSw.isChecked)
     }
 
     private fun redraw() {
